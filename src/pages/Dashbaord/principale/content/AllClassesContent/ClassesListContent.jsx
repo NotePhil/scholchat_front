@@ -6,6 +6,7 @@ import PublicationRightsService from "../../../../../services/PublicationRightsS
 import accederService from "../../../../../services/accederService";
 import { useTranslation } from "../../../../../hooks/useTranslation";
 import { useSelector } from "react-redux";
+import { getActiveAccessProfile } from "../../../../../utils/roleRules";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faArrowsRotate,
@@ -367,11 +368,14 @@ const ClassesListContent = ({
 
       // 2. Request access
       const currentUserId = localStorage.getItem("userId");
+      // Profil de la demande = profil actif de la session (aucun choix « en tant que »).
+      const activeProfile = getActiveAccessProfile();
       await accederService.demanderAcces({
         utilisateurId: currentUserId,
         classeId: targetClass.id,
         codeActivation: accessToken,
-        estParent: userRole === "parent",
+        estParent: activeProfile.estParent || userRole === "parent",
+        profil: activeProfile.profil,
       });
       setSuccessMessage("Demande d'accès envoyée avec succès au modérateur");
       setShowAccessRequestModal(false);

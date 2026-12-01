@@ -26,6 +26,9 @@ import {
   faUsers,
 } from "@fortawesome/free-solid-svg-icons";
 import { message } from "antd";
+import ActiveProfileNotice from "../../../../../components/common/ActiveProfileNotice";
+import ClassRejectModal from "../../../../../components/common/ClassRejectModal";
+import { getActiveAccessProfile } from "../../../../../utils/roleRules";
 import {
   confirmClassAction,
   getClassActionTexts,
@@ -303,17 +306,13 @@ const ClassesContent = ({ onManageClass, setActiveTab }) => {
   const [showEstablishmentModal, setShowEstablishmentModal] = useState(false);
   const [selectedClass, setSelectedClass] = useState(null);
   const [showRejectModal, setShowRejectModal] = useState(false);
-  const [rejectSubmitting, setRejectSubmitting] = useState(false);
-  const [rejectReason, setRejectReason] = useState({
-    motifRejet: "Classe",
-    commentaire: "",
-  });
+  const [accessSubmitting, setAccessSubmitting] = useState(false);
+  const [accessError, setAccessError] = useState("");
   const [accessToken, setAccessToken] = useState("");
   const [classes, setClasses] = useState([]);
   const [establishments, setEstablishments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [requestRole, setRequestRole] = useState("eleve");
   const [accessRequestCounts, setAccessRequestCounts] = useState({});
   const [programmationCounts, setProgrammationCounts] = useState({});
   const [newClass, setNewClass] = useState({
@@ -593,35 +592,28 @@ const ClassesContent = ({ onManageClass, setActiveTab }) => {
     });
   };
 
-  // Handle class rejection with reason
-  const handleRejectClass = async () => {
-    if (rejectSubmitting) return;
+  // Rejet / désactivation avec motif : `motif` est le libellé choisi dans ClassRejectModal (ou
+  // « Autre : <commentaire> »). Une erreur est relancée pour s'afficher dans la fenêtre.
+  const handleRejectClass = async (motif) => {
+    const target = selectedClass;
+    if (!target) return;
     try {
-      setRejectSubmitting(true);
-      setLoading(true);
-      const updatedClass = await classService.rejeterClasse(
-        selectedClass.id,
-        rejectReason.motifRejet,
-      );
-      setClasses(
-        classes.map((cls) =>
-          cls.id === selectedClass.id ? updatedClass : cls,
-        ),
+      const updatedClass = await classService.rejeterClasse(target.id, motif);
+      setClasses((prev) =>
+        prev.map((cls) => (cls.id === target.id ? updatedClass || cls : cls)),
       );
       setShowRejectModal(false);
-      setRejectReason({
-        motifRejet: "Classe",
-        commentaire: "",
-      });
-      if (selectedClass.statut === "EN_ATTENTE") {
-        message.success(getClassActionTexts("reject").success);
-      }
+      message.success(
+        isPendingClass(target)
+          ? getClassActionTexts("reject").success
+          : "Classe désactivée avec succès.",
+      );
     } catch (error) {
-      setError(error.message);
-      message.error(getClassActionTexts("reject").error);
-    } finally {
-      setRejectSubmitting(false);
-      setLoading(false);
+      throw new Error(
+        error?.response?.data?.message ||
+          error?.message ||
+          getClassActionTexts("reject").error,
+      );
     }
   };
 
@@ -652,45 +644,166 @@ const ClassesContent = ({ onManageClass, setActiveTab }) => {
         throw new Error("Veuillez entrer un token valide");
       }
       setLoading(true);
-      setError("");
-      const foundClass = await classService.obtenirClasseParCode(accessToken);
+      const foundClass = await classService.obtenirClasseParCode(
+        accessToken.trim(),
+      );
       if (!foundClass) {
         throw new Error("Aucune classe trouvée avec ce code");
       }
       setSelectedClass(foundClass);
+      setAccessError("");
       setShowAccessModal(true);
     } catch (error) {
-      setError(error.message);
+      message.error(error.message || "Aucune classe trouvée avec ce code");
     } finally {
       setLoading(false);
     }
   };
 
-  // Submit class access request
+  // Submit class access request. La demande suit le profil actif de la session (en-tête) : aucun choix
+  // « en tant que ». Le message du serveur (profil professeur non validé, déjà membre…) s'affiche tel quel.
   const submitAccessRequest = async () => {
+    if (accessSubmitting || !selectedClass) return;
     try {
-      setLoading(true);
+      setAccessSubmitting(true);
+      setAccessError("");
       const currentUserId = localStorage.getItem("userId");
+      const activeProfile = getActiveAccessProfile();
       await accederService.demanderAcces({
         utilisateurId: currentUserId,
         classeId: selectedClass.id,
-        codeActivation: accessToken,
-        estParent: user.role === "PARENT",
+        codeActivation:
+          accessToken.trim() || selectedClass.codeActivation || "",
+        estParent: activeProfile.estParent,
+        profil: activeProfile.profil,
       });
-      alert("Demande d'accès envoyée avec succès au modérateur de la classe");
+      message.success(
+        "Demande d'accès envoyée avec succès au modérateur de la classe",
+      );
       setShowAccessModal(false);
       setAccessToken("");
-
-      // Optionally refresh the class list
-      const updatedClasses =
-        await classService.obtenirClassesUtilisateur(currentUserId);
-      setClasses(updatedClasses);
     } catch (error) {
-      setError(error.message);
+      setAccessError(
+        error?.message || "Erreur lors de l'envoi de la demande d'accès",
+      );
     } finally {
-      setLoading(false);
+      setAccessSubmitting(false);
     }
   };
+
+  const isPendingClass = (cls) =>
+    ["EN_ATTENTE", "EN_ATTENTE_APPROBATION"].includes(
+      cls?.etat || cls?.statut,
+    );
+
+  // Fenêtres communes aux vues mobile et bureau
+  const accessModal = showAccessModal && selectedClass && (
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+      <div className="bg-white rounded-lg shadow-lg p-6 w-full max-w-md">
+        <div className="flex justify-between items-center mb-4">
+          <h2 className="text-xl font-bold">Demande d'Accès</h2>
+          <button
+            aria-label="Fermer"
+            className="text-gray-500 hover:text-gray-700"
+            onClick={() => setShowAccessModal(false)}
+            disabled={accessSubmitting}
+          >
+            <FontAwesomeIcon
+              icon={faCircleXmark}
+              style={{
+                fontSize: 20,
+              }}
+            />
+          </button>
+        </div>
+
+        <div className="mb-4">
+          <p className="text-gray-700">
+            Vous demandez l'accès à : <strong>{selectedClass.nom}</strong>
+          </p>
+          <p className="text-gray-500 text-sm mt-1">
+            <span className="flex items-center">
+              <FontAwesomeIcon
+                icon={faUsers}
+                className="mr-1"
+                style={{
+                  fontSize: 14,
+                }}
+              />{" "}
+              {selectedClass.professeur?.nom || "Professeur non spécifié"}
+            </span>
+            {selectedClass.etablissement && (
+              <span className="flex items-center mt-1">
+                <FontAwesomeIcon
+                  icon={faBuilding}
+                  className="mr-1"
+                  style={{
+                    fontSize: 14,
+                  }}
+                />{" "}
+                {selectedClass.etablissement.nom}
+              </span>
+            )}
+          </p>
+        </div>
+
+        {/* Profil de la demande : lecture seule (profil actif de la session) */}
+        <ActiveProfileNotice className="mb-4" />
+
+        {accessError && (
+          <div
+            className="mb-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300"
+            role="alert"
+          >
+            <FontAwesomeIcon
+              icon={faCircleExclamation}
+              className="mt-0.5 flex-shrink-0"
+            />
+            <span>{accessError}</span>
+          </div>
+        )}
+
+        <div className="flex justify-end gap-2 mt-6">
+          <button
+            type="button"
+            className="px-4 py-2 border rounded-lg text-gray-700 hover:bg-gray-50 transition disabled:opacity-60"
+            onClick={() => setShowAccessModal(false)}
+            disabled={accessSubmitting}
+          >
+            Annuler
+          </button>
+          <button
+            type="button"
+            className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition disabled:opacity-60 disabled:cursor-not-allowed"
+            onClick={submitAccessRequest}
+            disabled={accessSubmitting}
+          >
+            {accessSubmitting ? "Envoi en cours..." : "Envoyer la Demande"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+  const rejectModal = (
+    <ClassRejectModal
+      open={showRejectModal && !!selectedClass}
+      className={selectedClass?.nom}
+      title={
+        isPendingClass(selectedClass) ? undefined : "Désactiver la classe"
+      }
+      description={
+        isPendingClass(selectedClass)
+          ? undefined
+          : `Désactiver la classe "${selectedClass?.nom || ""}" ? Le professeur sera notifié du motif.`
+      }
+      confirmLabel={
+        isPendingClass(selectedClass) ? "Confirmer" : "Désactiver"
+      }
+      onConfirm={handleRejectClass}
+      onCancel={() => setShowRejectModal(false)}
+    />
+  );
+
   if (loading && classes.length === 0) {
     return (
       <div className="flex justify-center items-center h-64">
@@ -711,6 +824,7 @@ const ClassesContent = ({ onManageClass, setActiveTab }) => {
   }
   if (isMobile) {
     return (
+      <>
       <ClassesContentMobile
         classes={classes}
         searchTerm={searchTerm}
@@ -728,6 +842,9 @@ const ClassesContent = ({ onManageClass, setActiveTab }) => {
         accessRequestCounts={accessRequestCounts}
         programmationCounts={programmationCounts}
       />
+      {accessModal}
+      {rejectModal}
+      </>
     );
   }
   return (
@@ -1685,196 +1802,10 @@ const ClassesContent = ({ onManageClass, setActiveTab }) => {
       )}
 
       {/* Access Request Modal */}
-      {showAccessModal && selectedClass && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg shadow-lg p-6 w-full max-w-md">
-            <div className="flex justify-between items-center mb-4">
-              <h2 className="text-xl font-bold">Demande d'Accès</h2>
-              <button
-                aria-label="Fermer"
-                className="text-gray-500 hover:text-gray-700"
-                onClick={() => setShowAccessModal(false)}
-              >
-                <FontAwesomeIcon
-                  icon={faCircleXmark}
-                  style={{
-                    fontSize: 20,
-                  }}
-                />
-              </button>
-            </div>
+      {accessModal}
 
-            <div className="mb-4">
-              <p className="text-gray-700">
-                Vous demandez l'accès à : <strong>{selectedClass.nom}</strong>
-              </p>
-              <p className="text-gray-500 text-sm mt-1">
-                <span className="flex items-center">
-                  <FontAwesomeIcon
-                    icon={faUsers}
-                    className="mr-1"
-                    style={{
-                      fontSize: 14,
-                    }}
-                  />{" "}
-                  {selectedClass.professeur?.nom || "Professeur non spécifié"}
-                </span>
-                {selectedClass.etablissement && (
-                  <span className="flex items-center mt-1">
-                    <FontAwesomeIcon
-                      icon={faBuilding}
-                      className="mr-1"
-                      style={{
-                        fontSize: 14,
-                      }}
-                    />{" "}
-                    {selectedClass.etablissement.nom}
-                  </span>
-                )}
-              </p>
-            </div>
-
-            <div className="mb-4">
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Demande en tant que
-              </label>
-              <select
-                className="w-full border rounded-lg px-3 py-2"
-                value={requestRole}
-                onChange={(e) => setRequestRole(e.target.value)}
-              >
-                <option value="eleve">Élève</option>
-                <option value="parent">Parent</option>
-              </select>
-            </div>
-
-            <div className="flex justify-end gap-2 mt-6">
-              <button
-                type="button"
-                className="px-4 py-2 border rounded-lg text-gray-700 hover:bg-gray-50 transition"
-                onClick={() => setShowAccessModal(false)}
-              >
-                Annuler
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition"
-                onClick={submitAccessRequest}
-              >
-                Envoyer la Demande
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Reject/Deactivate Modal */}
-      {showRejectModal && selectedClass && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg shadow-lg p-6 w-full max-w-md">
-            <div className="flex justify-between items-center mb-4">
-              <h2 className="text-xl font-bold">
-                {selectedClass.statut === "EN_ATTENTE"
-                  ? getClassActionTexts("reject").title
-                  : "Désactiver la Classe"}
-              </h2>
-              <button
-                aria-label="Fermer"
-                className="text-gray-500 hover:text-gray-700"
-                onClick={() => setShowRejectModal(false)}
-              >
-                <FontAwesomeIcon
-                  icon={faCircleXmark}
-                  style={{
-                    fontSize: 20,
-                  }}
-                />
-              </button>
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleRejectClass();
-              }}
-            >
-              <div className="mb-4">
-                {selectedClass.statut === "EN_ATTENTE" ? (
-                  <p className="text-gray-700 mb-2">
-                    {getClassActionTexts("reject", selectedClass.nom).message}
-                  </p>
-                ) : (
-                  <p className="text-gray-700 mb-2">
-                    Vous êtes sur le point de désactiver :{" "}
-                    <strong>{selectedClass.nom}</strong>
-                  </p>
-                )}
-
-                <div className="mb-4">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Motif du Rejet/Désactivation
-                  </label>
-                  <select
-                    className="w-full border rounded-lg px-3 py-2"
-                    value={rejectReason.motifRejet}
-                    onChange={(e) =>
-                      setRejectReason({
-                        ...rejectReason,
-                        motifRejet: e.target.value,
-                      })
-                    }
-                    required
-                  >
-                    <option value="Classe">Problème avec la Classe</option>
-                    <option value="Photo">Problème avec les Photos</option>
-                    <option value="Autre">Autre Raison</option>
-                  </select>
-                </div>
-
-                <div className="mb-4">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Commentaires
-                  </label>
-                  <textarea
-                    className="w-full border rounded-lg px-3 py-2 min-h-24"
-                    placeholder="Fournissez des informations supplémentaires..."
-                    value={rejectReason.commentaire}
-                    onChange={(e) =>
-                      setRejectReason({
-                        ...rejectReason,
-                        commentaire: e.target.value,
-                      })
-                    }
-                    required
-                  ></textarea>
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 mt-6">
-                <button
-                  type="button"
-                  disabled={rejectSubmitting}
-                  className="px-4 py-2 border rounded-lg text-gray-700 hover:bg-gray-50 transition disabled:opacity-60"
-                  onClick={() => setShowRejectModal(false)}
-                >
-                  Annuler
-                </button>
-                <button
-                  type="submit"
-                  disabled={rejectSubmitting}
-                  className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition disabled:opacity-60 disabled:cursor-not-allowed"
-                >
-                  {rejectSubmitting
-                    ? "En cours..."
-                    : selectedClass.statut === "EN_ATTENTE"
-                      ? "Confirmer"
-                      : "Confirmer la Désactivation"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* Reject/Deactivate Modal : libellés des motifs + « Autre » avec commentaire obligatoire */}
+      {rejectModal}
     </div>
   );
 };

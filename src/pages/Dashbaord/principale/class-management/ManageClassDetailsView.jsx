@@ -1,11 +1,9 @@
 // ManageClassDetailsView.jsx - UPDATED VERSION WITH SELF-APPROVAL FEATURE
 import React, { useState, useEffect, useRef } from "react";
 import {
-  Form,
   message,
   Modal,
   Input,
-  Select,
   Button,
   Tag,
   Divider,
@@ -23,7 +21,6 @@ import { useSelector } from "react-redux";
 import { motion, AnimatePresence } from "framer-motion";
 import { Row, Col, Descriptions } from "antd";
 import { classService } from "../../../../services/ClassService";
-import { rejectionServiceClass } from "../../../../services/RejectionServiceClass";
 import { scholchatService } from "../../../../services/ScholchatService";
 import UserViewModalParentStudent from "../modals/UserViewModalParentStudent";
 import UserViewModal from "../modals/UserViewModal";
@@ -36,10 +33,17 @@ import AccederService, {
 import { coursProgrammerService } from "../../../../services/coursProgrammerService";
 import { exerciseProgrammerService } from "../../../../services/exerciseProgrammerService";
 import { activityFeedService } from "../../../../services/ActivityFeedService";
-import { computeEventStatus } from "../../../../utils/eventStatus";
+import {
+  computeEventStatus,
+  EVENT_STATUS_META,
+} from "../../../../utils/eventStatus";
 
 // Import separated components
 import UserTables from "./components/UserTables";
+import ClassRightsBadges, { hasClassRights } from "./components/ClassRightsBadges";
+import MemberRightsModal from "./components/MemberRightsModal";
+import ClassRejectModal from "../../../../components/common/ClassRejectModal";
+import { isLearnerSession } from "../../../../utils/roleRules";
 import AccessRequestDecisionModal from "../../../../components/common/AccessRequestDecisionModal";
 import { ClassFollowRequests, ClassParentFollows } from "../../../../components/parentLink/ClassParentFollow";
 import { fetchClassFollowRequests, fetchClassParentFollows } from "../../../../services/parentLinkService";
@@ -65,7 +69,6 @@ import {
   faCheck,
   faChevronLeft,
   faChevronRight,
-  faCircleExclamation,
   faClock,
   faClockRotateLeft,
   faCopy,
@@ -83,15 +86,15 @@ import {
   faXmark,
 } from "@fortawesome/free-solid-svg-icons";
 const { Title, Text } = Typography;
-const { Option } = Select;
 const { TabPane } = Tabs;
-const { confirm } = Modal;
 
 // Component to render the appropriate modal based on user type
-const RenderUserModal = ({ user, visible, onClose }) => {
+const RenderUserModal = ({ user, visible, onClose, classRights, classeNom }) => {
   const getUserType = (user) => {
+    // Rôle DANS la classe (typeUtilisateur de GET /acceder/classes/{id}/utilisateurs) d'abord : un compte
+    // multi-profils entré comme élève s'affiche comme élève, même s'il est aussi professeur.
+    if (user.typeUtilisateur && user.typeUtilisateur !== "INCONNU") return user.typeUtilisateur;
     if (user.type) return user.type;
-    if (user.typeUtilisateur) return user.typeUtilisateur;
     if (user.role) return user.role;
 
     // Deduction based on existing properties
@@ -119,10 +122,17 @@ const RenderUserModal = ({ user, visible, onClose }) => {
     case "PROFESSEUR":
     case "PROFESSOR":
     case "PROFESSEURS":
-      return <UserViewModal visible={visible} user={user} onClose={onClose} />;
     case "UTILISATEUR":
     default:
-      return <UserViewModal visible={visible} user={user} onClose={onClose} />;
+      return (
+        <UserViewModal
+          visible={visible}
+          user={user}
+          onClose={onClose}
+          classRights={classRights}
+          classeNom={classeNom}
+        />
+      );
   }
 };
 
@@ -284,8 +294,6 @@ const ManageClassDetailsView = ({
   // Modal states
   const [userViewModalVisible, setUserViewModalVisible] = useState(false);
   const [selectedUser, setSelectedUser] = useState(null);
-  // Class rejection form values (legacy fallback of handleReject)
-  const [rejectReason, setRejectReason] = useState("");
   // Access request approve / reject confirmation: { mode: "approve" | "reject", request }
   const [requestDecision, setRequestDecision] = useState(null);
   // Offer's "Élèves max" restriction: { elevesMax (null = unlimited), nombreEleves, complete }
@@ -305,17 +313,10 @@ const ManageClassDetailsView = ({
 
   // Admin class approval/rejection modal state
   const [classRejectModalVisible, setClassRejectModalVisible] = useState(false);
-  const [classRejectMotifs, setClassRejectMotifs] = useState([]);
-  const [classRejectSelectedCode, setClassRejectSelectedCode] = useState("");
-  const [classRejectMotifSupp, setClassRejectMotifSupp] = useState("");
-  const [classRejectMotifsLoading, setClassRejectMotifsLoading] =
-    useState(false);
 
   // Form and data states
-  const [form] = Form.useForm();
   const [history, setHistory] = useState([]);
   const [professors, setProfessors] = useState([]);
-  const [rejectionMotifs, setRejectionMotifs] = useState([]);
   const [selectedPublicationRight, setSelectedPublicationRight] = useState("");
 
   // NEW: Additional module states
@@ -420,13 +421,14 @@ const ManageClassDetailsView = ({
       loadClassDetails();
       loadCapacite();
       fetchProfessors();
-      fetchRejectionMotifs();
     }
   }, [classId, refreshKey]);
 
   // NEW: Check if current user can self-approve/reject this class
   const canSelfApproveReject = () => {
     if (!classDetails || !currentUserId) return false;
+    // Profil actif élève / parent : aucune action de gestion, même pour le créateur de la classe.
+    if (isLearnerSession()) return false;
 
     // Check if class has no establishment and payment is OK
     const hasNoEstablishment =
@@ -616,13 +618,29 @@ const ManageClassDetailsView = ({
   };
 
   // NEW: Function to load moderator and publication rights information
-  const loadModeratorsAndRights = async () => {
+  const loadModeratorsAndRights = async (details = classDetails) => {
     try {
       // Get users with publication rights for this class
       const rightsResult =
         await PublicationRightsService.getUsersWithRightsForClass(classId);
       if (rightsResult.success) {
-        const rightsUsers = rightsResult.data || [];
+        // Cette liste ne porte pas toujours les drapeaux peutPublier / peutModerer (les droits effectifs
+        // viennent de la liste des membres). Pour un titulaire absent des membres : une ligne de droits
+        // vaut « peut publier », et « peut modérer » pour le modérateur / créateur de la classe.
+        const managerIds = [
+          details?.moderatorId,
+          details?.moderator?.id,
+          details?.createurId,
+          details?.creatorId,
+        ].filter(Boolean);
+        const rightsUsers = (rightsResult.data || []).map((u) => ({
+          ...u,
+          peutPublier: typeof u.peutPublier === "boolean" ? u.peutPublier : true,
+          peutModerer:
+            typeof u.peutModerer === "boolean"
+              ? u.peutModerer
+              : managerIds.includes(u.id),
+        }));
         setUsersWithPublicationRights(rightsUsers);
         console.log("Users with publication rights:", rightsUsers);
 
@@ -741,10 +759,22 @@ const ManageClassDetailsView = ({
       // If no users have access yet, don't reset - just log and continue
       // This allows publication rights data to be loaded next
       if (!usersWithAccess || usersWithAccess.length === 0) {
-        console.log(
-          "No users with access found for this class - will check publication rights",
-        );
-        // Don't reset the users state - just return and let other methods populate it
+        // Plus aucun membre (ex. dernier accès retiré) : on vide les listes, sinon l'ancien membre resterait
+        // affiché. Les titulaires de droits sans accès sont ré-ajoutés ensuite par loadModeratorsAndRights.
+        setUsers((prev) => ({
+          ...prev,
+          professeurs: [],
+          eleves: [],
+          parents: [],
+          utilisateurs: [],
+        }));
+        setStatistics((prev) => ({
+          ...prev,
+          professeurs: 0,
+          eleves: 0,
+          parents: 0,
+          utilisateurs: 0,
+        }));
         return;
       }
 
@@ -756,6 +786,7 @@ const ManageClassDetailsView = ({
         utilisateurs: [],
       };
       for (const user of usersWithAccess) {
+        // typeUtilisateur = rôle DANS la classe (profil de l'accès), pas le type global du compte.
         const userType = (
           user.typeUtilisateur ||
           user.type ||
@@ -797,6 +828,7 @@ const ManageClassDetailsView = ({
       ]);
       const enrich = (users, pool) => {
         const safePool = Array.isArray(pool) ? pool : [];
+        // Le profil global complète les coordonnées ; le rôle et les droits DANS la classe (u) priment.
         return users.map((u) => ({
           ...(safePool.find((p) => p.id === u.id) || {}),
           ...u,
@@ -903,7 +935,9 @@ const ManageClassDetailsView = ({
               telephone:
                 fullUserData?.telephone || request.utilisateurTelephone || "Non disponible",
               // Determine user type
-              typeUtilisateur: userType || request.typeUtilisateur || "INCONNU",
+              // Profil de la DEMANDE (envoyé par le serveur) d'abord ; le type global du compte ne sert
+              // que de repli pour les anciennes réponses sans typeUtilisateur.
+              typeUtilisateur: request.typeUtilisateur || userType || "INCONNU",
               // Format date properly
               dateDemande: request.dateDemande,
               etat: request.etat,
@@ -1050,14 +1084,6 @@ const ManageClassDetailsView = ({
       console.error("Error fetching professors:", error);
     }
   };
-  const fetchRejectionMotifs = async () => {
-    try {
-      const motifs = await rejectionServiceClass.getAllClassRejectionMotifs();
-      setRejectionMotifs(motifs || []);
-    } catch (error) {
-      console.error("Error fetching rejection motifs:", error);
-    }
-  };
   const fetchActivationHistory = async () => {
     if (!classId) return;
     try {
@@ -1073,42 +1099,61 @@ const ManageClassDetailsView = ({
     }
   };
 
-  // Map { professorId: boolean } of publication rights for professors in this class
-  const publicationRightsMap = Object.fromEntries(
-    (usersWithPublicationRights || []).map((u) => [u.id, true]),
+  // Droits effectifs d'un membre dans la classe : drapeaux de la liste des membres (peutPublier /
+  // peutModerer), sinon — titulaire d'une ligne de droits absent des membres — ceux de la liste des droits.
+  const rightsRowById = Object.fromEntries(
+    (usersWithPublicationRights || []).map((u) => [u.id, u]),
   );
-  const handleTogglePublicationRights = async (professor, grant) => {
-    try {
-      if (grant) {
-        await PublicationRightsService.assignPublicationRights(
-          professor.id,
-          classId,
-          true,
-          false,
-        );
-        message.success(
-          `Droit de publication accordé à ${professor.prenom} ${professor.nom}`,
-        );
-      } else {
-        await PublicationRightsService.removePublicationRights(
-          professor.id,
-          classId,
-        );
-        message.success(
-          `Droit de publication retiré à ${professor.prenom} ${professor.nom}`,
-        );
-      }
-      // Refresh publication rights list
-      const rightsResult =
-        await PublicationRightsService.getUsersWithRightsForClass(classId);
-      if (rightsResult.success)
-        setUsersWithPublicationRights(rightsResult.data || []);
-    } catch (err) {
-      message.error(
-        err.message ||
-          "Erreur lors de la mise à jour des droits de publication",
+  const getMemberRights = (member) => {
+    const row = member ? rightsRowById[member.id] : null;
+    const peutPublier =
+      typeof member?.peutPublier === "boolean"
+        ? member.peutPublier
+        : !!row?.peutPublier;
+    const peutModerer =
+      typeof member?.peutModerer === "boolean"
+        ? member.peutModerer
+        : !!row?.peutModerer;
+    return {
+      peutPublier,
+      peutModerer,
+      // Ligne de droits existante → PUT ; sinon POST.
+      hasRightsRow: !!row || peutPublier || peutModerer,
+    };
+  };
+  // Membre dont on règle les droits dans la fenêtre « Droits dans la classe »
+  const [rightsTarget, setRightsTarget] = useState(null);
+  const refreshMembersAndRights = async () => {
+    await loadUsersWithAccess();
+    await loadModeratorsAndRights();
+  };
+  // POST (aucune ligne de droits), PUT (ligne existante : on peut ne retirer que « modérer ») ou DELETE
+  // (les deux décochés). Relance l'erreur du serveur pour l'afficher dans la fenêtre.
+  const applyMemberRights = async (member, { peutPublier, peutModerer }) => {
+    const current = getMemberRights(member);
+    const result = await PublicationRightsService.saveMemberRights(
+      member.id,
+      classId,
+      { peutPublier, peutModerer },
+      current.hasRightsRow,
+    );
+    if (!result.success) {
+      throw new Error(
+        result.error || "Erreur lors de la mise à jour des droits",
       );
     }
+    const name = `${member.prenom || ""} ${member.nom || ""}`.trim();
+    message.success(
+      !peutPublier && !peutModerer
+        ? `Droits retirés${name ? ` à ${name}` : ""} : lecture seule`
+        : `Droits mis à jour${name ? ` pour ${name}` : ""}`,
+    );
+    await refreshMembersAndRights();
+  };
+  const saveRightsTarget = async (values) => {
+    if (!rightsTarget) return;
+    await applyMemberRights(rightsTarget, values);
+    setRightsTarget(null);
   };
   const handleViewUser = (user) => {
     if (!user) {
@@ -1127,11 +1172,25 @@ const ManageClassDetailsView = ({
   };
   const handleRemoveAccess = async (user) => {
     try {
+      // Le serveur retire l'accès ET les droits de publication du membre.
       await AccederService.retirerAcces(user.id, classId);
       message.success("Accès retiré avec succès");
-      setRefreshKey((prev) => prev + 1);
+      // Disparition immédiate (membres + droits), puis rechargement des deux listes.
+      const without = (list) => (list || []).filter((u) => u.id !== user.id);
+      setUsers((prev) => ({
+        ...prev,
+        professeurs: without(prev.professeurs),
+        eleves: without(prev.eleves),
+        parents: without(prev.parents),
+        utilisateurs: without(prev.utilisateurs),
+      }));
+      setUsersWithPublicationRights((prev) => without(prev));
+      setModeratorsWithRights((prev) => without(prev));
+      await refreshMembersAndRights();
+      loadCapacite();
     } catch (error) {
-      message.error("Erreur lors du retrait de l'accès");
+      // accederService relaie le message du serveur quand il y en a un
+      message.error(error?.message || "Erreur lors du retrait de l'accès");
       console.error("Error removing access:", error);
     }
   };
@@ -1149,7 +1208,9 @@ const ManageClassDetailsView = ({
       message.success("Utilisateur supprimé de la classe avec succès");
       setRefreshKey((prev) => prev + 1);
     } catch (error) {
-      message.error("Erreur lors de la suppression de l'utilisateur");
+      message.error(
+        error?.message || "Erreur lors de la suppression de l'utilisateur",
+      );
       console.error("Error deleting user:", error);
     }
   };
@@ -1191,37 +1252,31 @@ const ManageClassDetailsView = ({
     setRequestDecision({ mode: "reject", request });
   };
 
-  // Admin: open class rejection modal and load motifs
-  const openClassRejectModal = async () => {
+  // Rejet d'une classe en attente (admin, professeur, créateur) : ClassRejectModal charge les motifs,
+  // n'affiche que leurs libellés et propose « Autre » avec commentaire obligatoire.
+  const openClassRejectModal = () => {
+    if (actionLoading) return;
     setClassRejectModalVisible(true);
-    setClassRejectSelectedCode("");
-    setClassRejectMotifSupp("");
-    setClassRejectMotifsLoading(true);
-    try {
-      const motifs = await rejectionServiceClass.getAllClassRejectionMotifs();
-      setClassRejectMotifs(Array.isArray(motifs) ? motifs : []);
-    } catch {
-      setClassRejectMotifs([]);
-    } finally {
-      setClassRejectMotifsLoading(false);
-    }
   };
 
-  // Admin: confirm class rejection from modal
-  const confirmClassReject = async () => {
-    if (!classRejectSelectedCode || actionLoading === "admin-reject") return;
+  // `motif` = libellé choisi, ou « Autre : <commentaire> ». Une erreur relancée s'affiche dans la fenêtre.
+  const confirmClassReject = async (motif) => {
     try {
       setActionLoading("admin-reject");
-      await classService.rejeterClasse(classId, classRejectSelectedCode);
-      message.success(getClassActionTexts("reject").success);
-      setClassRejectModalVisible(false);
-      await loadClassDetails();
+      await classService.rejeterClasse(classId, motif);
     } catch (error) {
       console.error("Error rejecting class:", error);
-      message.error("Erreur lors du rejet de la classe");
+      throw new Error(
+        error?.response?.data?.message ||
+          error?.message ||
+          getClassActionTexts("reject").error,
+      );
     } finally {
       setActionLoading(null);
     }
+    setClassRejectModalVisible(false);
+    message.success(getClassActionTexts("reject").success);
+    await loadClassDetails();
   };
   const handleApprove = () => {
     if (!classId || actionLoading) return;
@@ -1297,132 +1352,6 @@ const ManageClassDetailsView = ({
     }
   };
 
-  // NEW: Handle self-rejection (creator rejecting their own class)
-  const handleSelfReject = async () => {
-    if (!classId) return;
-    try {
-      setActionLoading("self-reject");
-
-      // Use the same rejection service
-      const values = await form.validateFields();
-      await rejectionServiceClass.rejectClass(classId, {
-        codesErreur: values.codesErreur,
-        motifSupplementaire: values.motifSupplementaire || "",
-        isSelfRejection: true, // Add flag to indicate self-rejection
-      });
-      message.success("Classe rejetée avec succès");
-      form.resetFields();
-      await loadClassDetails();
-    } catch (error) {
-      console.error("Error self-rejecting class:", error);
-      if (error.errorFields) {
-        message.error("Veuillez sélectionner au moins un motif de rejet");
-      } else {
-        message.error(error.message || "Erreur lors du rejet de la classe");
-      }
-    } finally {
-      setActionLoading(null);
-    }
-  };
-  const showRejectConfirm = () => {
-    const isSelf = canSelfApproveReject();
-    const rejectTexts = getClassActionTexts("reject", classDetails?.nom);
-    confirm({
-      title: isSelf ? "Confirmer le rejet de la classe" : rejectTexts.title,
-      icon: <FontAwesomeIcon icon={faCircleExclamation} />,
-      centered: true,
-      content: (
-        <div>
-          <p>
-            {isSelf
-              ? "Êtes-vous sûr de vouloir rejeter cette classe ?"
-              : rejectTexts.message}
-          </p>
-          <Form layout="vertical" form={form}>
-            <Form.Item
-              label="Motifs de rejet"
-              name="codesErreur"
-              rules={[
-                {
-                  required: true,
-                  message: "Veuillez sélectionner au moins un motif",
-                },
-              ]}
-            >
-              <Select
-                mode="multiple"
-                placeholder="Sélectionner un ou plusieurs motifs"
-              >
-                {rejectionMotifs.map((motif) => (
-                  <Option key={motif.code} value={motif.code}>
-                    {motif.descriptif}
-                  </Option>
-                ))}
-              </Select>
-            </Form.Item>
-            <Form.Item
-              label="Commentaire supplémentaire"
-              name="motifSupplementaire"
-            >
-              <Input.TextArea
-                rows={3}
-                placeholder="Détails supplémentaires (optionnel)"
-              />
-            </Form.Item>
-          </Form>
-        </div>
-      ),
-      okText: "Confirmer",
-      okType: "danger",
-      cancelText: "Annuler",
-      onOk: async () => {
-        try {
-          const values = await form.validateFields();
-          if (canSelfApproveReject()) {
-            await handleSelfReject();
-          } else {
-            await handleReject(values);
-          }
-        } catch (error) {
-          console.error("Validation failed:", error);
-          return Promise.reject(error);
-        }
-      },
-      onCancel: () => {
-        form.resetFields();
-      },
-    });
-  };
-  const handleReject = async (formValues) => {
-    if (!classId) {
-      message.error("ID de classe manquant");
-      return;
-    }
-    const rejectionData = formValues || rejectReason;
-    if (!rejectionData.codesErreur || rejectionData.codesErreur.length === 0) {
-      message.error("Veuillez sélectionner au moins un motif de rejet");
-      return;
-    }
-    try {
-      setActionLoading("reject");
-      await rejectionServiceClass.rejectClass(classId, {
-        codesErreur: rejectionData.codesErreur,
-        motifSupplementaire: rejectionData.motifSupplementaire || "",
-      });
-      message.success("Classe rejetée avec succès");
-      form.resetFields();
-      setRejectReason({
-        codesErreur: [],
-        motifSupplementaire: "",
-      });
-      await loadClassDetails();
-    } catch (error) {
-      console.error("Error rejecting class:", error);
-      message.error("Erreur lors du rejet de la classe");
-    } finally {
-      setActionLoading(null);
-    }
-  };
   const showDeleteConfirm = () => {
     if (actionLoading) return;
     confirmClassAction({
@@ -1607,6 +1536,28 @@ const ManageClassDetailsView = ({
       setModeratorSearchLoading(false);
     }
   };
+  // Tous les membres connus de la classe (pour retrouver les droits effectifs d'un utilisateur recherché)
+  const allClassMembers = [
+    ...users.professeurs,
+    ...users.eleves,
+    ...users.parents,
+    ...users.utilisateurs,
+  ];
+  // Titulaires de droits (publier et/ou modérer), pour la fenêtre « Gérer les droits de publication »
+  const membersWithRights = allClassMembers.filter((m) =>
+    hasClassRights(getMemberRights(m)),
+  );
+  // Sélection d'un utilisateur dans la recherche : cases pré-remplies avec ses droits effectifs.
+  const selectUserForRights = (user) => {
+    const member = allClassMembers.find((m) => m.id === user.id) || user;
+    const current = getMemberRights(member);
+    setSelectedUserForRights(member);
+    setPublicationRights(
+      current.hasRightsRow
+        ? { peutPublier: current.peutPublier, peutModerer: current.peutModerer }
+        : { peutPublier: true, peutModerer: false },
+    );
+  };
   const handleAssignPublicationRights = async () => {
     if (!selectedUserForRights || !classId) {
       message.error("Veuillez sélectionner un utilisateur");
@@ -1614,27 +1565,18 @@ const ManageClassDetailsView = ({
     }
     try {
       setActionLoading("assignPublicationRights");
-      const result = await PublicationRightsService.assignPublicationRights(
-        selectedUserForRights.id,
-        classId,
-        publicationRights.peutPublier,
-        publicationRights.peutModerer,
-      );
-      if (result.success) {
-        message.success("Droits de publication assignés avec succès");
-        setPublicationRightsModalVisible(false);
-        setSearchEmail("");
-        setSearchResults([]);
-        setSelectedUserForRights(null);
-        await loadModeratorsAndRights();
-      } else {
-        message.error(
-          result.error || "Erreur lors de l'assignation des droits",
-        );
-      }
+      // POST / PUT / DELETE selon les droits déjà détenus (voir applyMemberRights)
+      await applyMemberRights(selectedUserForRights, publicationRights);
+      setPublicationRightsModalVisible(false);
+      setSearchEmail("");
+      setSearchResults([]);
+      setSelectedUserForRights(null);
     } catch (error) {
       console.error("Error assigning publication rights:", error);
-      message.error("Erreur lors de l'assignation des droits de publication");
+      message.error(
+        error?.message ||
+          "Erreur lors de l'assignation des droits de publication",
+      );
     } finally {
       setActionLoading(null);
     }
@@ -1792,7 +1734,7 @@ const ManageClassDetailsView = ({
               <Button
                 danger
                 icon={<FontAwesomeIcon icon={faXmark} />}
-                onClick={showRejectConfirm}
+                onClick={openClassRejectModal}
                 loading={actionLoading === "self-reject"}
                 style={{
                   borderRadius: "8px",
@@ -1828,7 +1770,7 @@ const ManageClassDetailsView = ({
               <Button
                 danger
                 icon={<FontAwesomeIcon icon={faXmark} />}
-                onClick={showRejectConfirm}
+                onClick={openClassRejectModal}
                 loading={actionLoading === "reject"}
                 style={{
                   borderRadius: "8px",
@@ -2313,7 +2255,7 @@ const ManageClassDetailsView = ({
                     Approuver
                   </button>
                   <button
-                    onClick={showRejectConfirm}
+                    onClick={openClassRejectModal}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all hover:bg-red-500/30"
                     style={{
                       background: "rgba(239,68,68,0.2)",
@@ -2690,10 +2632,8 @@ const ManageClassDetailsView = ({
               userType="professeurs"
               onViewUser={handleViewUser}
               onRemoveAccess={handleRemoveAccess}
-              onTogglePublicationRights={
-                canManageClass ? handleTogglePublicationRights : undefined
-              }
-              publicationRightsMap={publicationRightsMap}
+              onManageRights={canManageClass ? setRightsTarget : undefined}
+              getMemberRights={getMemberRights}
               currentTab={activeTab}
               userRole={userRole}
               isModerator={canManageClass}
@@ -2756,6 +2696,9 @@ const ManageClassDetailsView = ({
                                       classeId: classId,
                                       codeActivation:
                                         classDetails.codeActivation,
+                                      // Ajout d'un élève par le gestionnaire : profil explicite
+                                      // (sinon le profil actif du gestionnaire serait pris).
+                                      profil: "ELEVE",
                                     });
                                   if (request?.id) {
                                     await AccederService.validerDemandeAcces(
@@ -3167,7 +3110,11 @@ const ManageClassDetailsView = ({
                         PASSE: "default",
                         ANNULE: "red",
                       };
-                      return <Tag color={colorMap[e] || "default"}>{e}</Tag>;
+                      // Libellé lisible (« En cours », « Terminé »…) plutôt que le code du statut
+                      const label =
+                        EVENT_STATUS_META[e]?.label ||
+                        (e === "A_VENIR" ? "Planifié" : e);
+                      return <Tag color={colorMap[e] || "default"}>{label}</Tag>;
                     },
                   },
                 ]}
@@ -3190,6 +3137,14 @@ const ManageClassDetailsView = ({
           user={selectedUser}
           visible={userViewModalVisible}
           onClose={handleCloseModal}
+          // Droits effectifs dans la classe : affichés aux gestionnaires dans la fiche d'un membre
+          // (pas pour une demande d'accès, qui n'est pas encore membre).
+          classRights={
+            canManageClass && !selectedUser.dateDemande
+              ? getMemberRights(selectedUser)
+              : undefined
+          }
+          classeNom={classDetails?.nom}
         />
       )}
 
@@ -3446,6 +3401,52 @@ const ManageClassDetailsView = ({
         footer={null}
         width={600}
       >
+        {/* Titulaires actuels : droits effectifs + réglage séparé de « Publier » et « Modérer » */}
+        <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <p className="m-0 mb-2 text-sm font-semibold text-slate-800">
+            Membres disposant de droits ({membersWithRights.length})
+          </p>
+          {membersWithRights.length === 0 ? (
+            <p className="m-0 text-xs text-slate-500">
+              Aucun membre n'a de droit de publication ou de modération dans
+              cette classe.
+            </p>
+          ) : (
+            <ul className="m-0 list-none space-y-2 p-0">
+              {membersWithRights.map((m) => (
+                <li
+                  key={m.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <p className="m-0 truncate text-sm font-medium text-slate-800">
+                      {`${m.prenom || ""} ${m.nom || ""}`.trim() || m.email}
+                      {m.id === currentUserId && (
+                        <span className="ml-1 text-xs font-normal text-slate-500">
+                          (vous)
+                        </span>
+                      )}
+                    </p>
+                    <ClassRightsBadges rights={getMemberRights(m)} />
+                  </div>
+                  {m.id !== currentUserId && (
+                    <Button
+                      size="small"
+                      icon={<FontAwesomeIcon icon={faShield} />}
+                      onClick={() => {
+                        setPublicationRightsModalVisible(false);
+                        setRightsTarget(m);
+                      }}
+                    >
+                      Modifier
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
         <div
           style={{
             marginBottom: 16,
@@ -3490,7 +3491,7 @@ const ManageClassDetailsView = ({
                   actions={[
                     <Button
                       type="link"
-                      onClick={() => setSelectedUserForRights(user)}
+                      onClick={() => selectUserForRights(user)}
                       disabled={selectedUserForRights?.id === user.id}
                     >
                       {selectedUserForRights?.id === user.id
@@ -3526,9 +3527,15 @@ const ManageClassDetailsView = ({
           <div>
             <Divider />
             <Text strong>
-              Droits à assigner à {selectedUserForRights.nom}{" "}
-              {selectedUserForRights.prenom}:
+              Droits de {selectedUserForRights.nom}{" "}
+              {selectedUserForRights.prenom} dans la classe :
             </Text>
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <span>Droits actuels :</span>
+              <ClassRightsBadges
+                rights={getMemberRights(selectedUserForRights)}
+              />
+            </div>
             <div
               style={{
                 marginTop: 8,
@@ -3550,7 +3557,7 @@ const ManageClassDetailsView = ({
                       })
                     }
                   >
-                    Peut publier
+                    Publier
                   </Checkbox>
                 </div>
                 <div>
@@ -3563,7 +3570,7 @@ const ManageClassDetailsView = ({
                       })
                     }
                   >
-                    Peut modérer
+                    Modérer
                   </Checkbox>
                 </div>
               </Space>
@@ -3588,8 +3595,20 @@ const ManageClassDetailsView = ({
                   type="primary"
                   onClick={handleAssignPublicationRights}
                   loading={actionLoading === "assignPublicationRights"}
+                  danger={
+                    !publicationRights.peutPublier &&
+                    !publicationRights.peutModerer
+                  }
+                  disabled={
+                    !publicationRights.peutPublier &&
+                    !publicationRights.peutModerer &&
+                    !getMemberRights(selectedUserForRights).hasRightsRow
+                  }
                 >
-                  Assigner les droits
+                  {!publicationRights.peutPublier &&
+                  !publicationRights.peutModerer
+                    ? "Retirer les droits"
+                    : "Enregistrer les droits"}
                 </Button>
               </Space>
             </div>
@@ -3597,143 +3616,23 @@ const ManageClassDetailsView = ({
         )}
       </Modal>
 
-      {/* ── Admin Class Rejection Modal ── */}
-      {classRejectModalVisible && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
-            <div
-              className="px-5 py-4 border-b border-slate-100 flex items-center justify-between"
-              style={{
-                background: "linear-gradient(135deg, #fef2f2 0%, #fff 100%)",
-              }}
-            >
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-red-100 flex items-center justify-center">
-                  <FontAwesomeIcon
-                    icon={faXmark}
-                    className="text-red-600"
-                    style={{
-                      fontSize: 16,
-                    }}
-                  />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-800">
-                    Rejeter la classe
-                  </h3>
-                  <p className="text-xs text-slate-500">{classDetails?.nom}</p>
-                </div>
-              </div>
-              <button
-                aria-label="Fermer"
-                onClick={() => setClassRejectModalVisible(false)}
-                className="p-1.5 rounded-lg hover:bg-slate-100 transition-colors text-slate-400"
-              >
-                <FontAwesomeIcon
-                  icon={faXmark}
-                  style={{
-                    fontSize: 16,
-                  }}
-                />
-              </button>
-            </div>
-            <div className="px-5 py-4 space-y-4">
-              <p className="text-sm text-slate-700">
-                {getClassActionTexts("reject", classDetails?.nom).message}
-              </p>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-                  Motif de rejet <span className="text-red-500">*</span>
-                </label>
-                {classRejectMotifsLoading ? (
-                  <div className="flex items-center gap-2 py-2 text-slate-400 text-sm">
-                    <div className="w-4 h-4 border-2 border-slate-200 border-t-slate-500 rounded-full animate-spin" />
-                    Chargement des motifs...
-                  </div>
-                ) : classRejectMotifs.length === 0 ? (
-                  <p className="text-xs text-slate-400 italic">
-                    Aucun motif disponible.
-                  </p>
-                ) : (
-                  <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                    {classRejectMotifs.map((m) => (
-                      <label
-                        key={m.id}
-                        className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-all ${classRejectSelectedCode === m.code ? "border-red-400 bg-red-50" : "border-slate-200 hover:border-slate-300 hover:bg-slate-50"}`}
-                      >
-                        <input
-                          type="radio"
-                          name="classMotif"
-                          value={m.code}
-                          checked={classRejectSelectedCode === m.code}
-                          onChange={() => setClassRejectSelectedCode(m.code)}
-                          className="mt-0.5 accent-red-600 flex-shrink-0"
-                        />
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-slate-700">
-                            {m.code}
-                          </p>
-                          {m.descriptif && (
-                            <p className="text-xs text-slate-500 mt-0.5">
-                              {m.descriptif}
-                            </p>
-                          )}
-                        </div>
-                      </label>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-                  Commentaire supplémentaire{" "}
-                  <span className="text-slate-400 font-normal">
-                    (optionnel)
-                  </span>
-                </label>
-                <textarea
-                  value={classRejectMotifSupp}
-                  onChange={(e) => setClassRejectMotifSupp(e.target.value)}
-                  placeholder="Précisez si nécessaire..."
-                  rows={3}
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl focus:ring-2 focus:ring-red-400 focus:border-red-400 resize-none transition-all"
-                />
-              </div>
-            </div>
-            <div className="px-5 py-3 border-t border-slate-100 flex items-center justify-end gap-2 bg-slate-50/50">
-              <button
-                onClick={() => setClassRejectModalVisible(false)}
-                disabled={actionLoading === "admin-reject"}
-                className="px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-50"
-              >
-                Annuler
-              </button>
-              <button
-                onClick={confirmClassReject}
-                disabled={
-                  !classRejectSelectedCode || actionLoading === "admin-reject"
-                }
-                className="flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                style={{
-                  background: "#dc2626",
-                }}
-              >
-                {actionLoading === "admin-reject" ? (
-                  <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                ) : (
-                  <FontAwesomeIcon
-                    icon={faXmark}
-                    style={{
-                      fontSize: 14,
-                    }}
-                  />
-                )}
-                Confirmer
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* ── Rejet de la classe : libellés des motifs + « Autre » avec commentaire obligatoire ── */}
+      <ClassRejectModal
+        open={classRejectModalVisible}
+        className={classDetails?.nom}
+        onConfirm={confirmClassReject}
+        onCancel={() => setClassRejectModalVisible(false)}
+      />
+
+      {/* ── Droits d'un membre : « Publier » et « Modérer » réglables séparément ── */}
+      <MemberRightsModal
+        open={!!rightsTarget}
+        member={rightsTarget}
+        rights={getMemberRights(rightsTarget)}
+        classeNom={classDetails?.nom}
+        onSave={saveRightsTarget}
+        onCancel={() => setRightsTarget(null)}
+      />
     </>
   );
 };

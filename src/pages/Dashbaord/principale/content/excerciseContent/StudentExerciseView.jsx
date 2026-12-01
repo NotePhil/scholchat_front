@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import axios from "axios";
 import { applyAuthInterceptors } from "../../../../../utils/axiosConfig";
 import QuestionMediaList from "../../../../../components/common/QuestionMediaList";
+import { PaperEvaluationNotice } from "./paperEvaluation";
 
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { parseServerDate } from "../../../../../utils/dateUtils";
@@ -317,6 +318,46 @@ const StudentExerciseView = ({
           className="w-8 h-8 text-indigo-600 animate-spin"
         />
         <p className="text-sm text-gray-500">Chargement des questions…</p>
+      </div>
+    );
+  }
+
+  // ─── No online question: paper evaluation, marked directly by the teacher ──
+  // Nothing to start nor to hand in (an empty copy must never be submitted).
+  if (!error && questions.length === 0) {
+    return (
+      <div className="w-full px-2 py-3">
+        <div
+          className="flex items-center gap-3 mb-4 px-3 py-2.5 rounded-xl"
+          style={{
+            background: "var(--gradient-hero)",
+          }}
+        >
+          <button
+            aria-label="Retour"
+            onClick={onBack}
+            className="flex items-center justify-center w-8 h-8 rounded-lg flex-shrink-0 bg-white/15 hover:bg-white/25 transition-colors"
+          >
+            <FontAwesomeIcon icon={faArrowLeft} className="w-4 h-4 text-white" />
+          </button>
+          <div className="flex-1 min-w-0">
+            <h1 className="text-white font-bold text-sm leading-tight truncate">
+              {exerciseName || "Exercice"}
+            </h1>
+            <p className="text-blue-100 text-xs opacity-80 truncate">
+              Évaluation sur papier
+            </p>
+          </div>
+        </div>
+        {exerciseDescription && (
+          <p className="text-sm text-gray-600 mb-3 whitespace-pre-line break-words">
+            {exerciseDescription}
+          </p>
+        )}
+        <PaperEvaluationNotice
+          participation={existingParticipation}
+          parentView={!!learnerName}
+        />
       </div>
     );
   }

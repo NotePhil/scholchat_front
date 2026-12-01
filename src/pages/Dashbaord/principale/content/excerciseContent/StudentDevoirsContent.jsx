@@ -2,6 +2,10 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import { Empty, Tag, Spin } from "antd";
 import StudentExerciseView from "./StudentExerciseView";
 import StudentExerciseResultView from "./StudentExerciseResultView";
+import {
+  PaperEvaluationNotice,
+  hasNoOnlineQuestions,
+} from "./paperEvaluation";
 import { exerciseProgrammerService } from "../../../../../services/exerciseProgrammerService";
 import {
   openingDone,
@@ -336,6 +340,17 @@ const StudentDevoirsContent = ({ tabData = null }) => {
         });
         return;
       }
+      // No online question: nothing to start, the teacher enters the mark directly.
+      if (hasNoOnlineQuestions(prog)) {
+        openingInfo(
+          currentViewer.isParentView
+            ? "Évaluation notée par le professeur : aucune question à faire en ligne. La note apparaîtra dès qu'elle sera saisie."
+            : "Évaluation notée par votre professeur : aucune question à faire en ligne. La note apparaîtra dès qu'elle sera saisie.",
+        );
+        setSelectedDevoir(null);
+        setResultDevoir(null);
+        return;
+      }
       if (!currentViewer.canAnswer) {
         openingInfo(
           `Ce devoir est à rendre par ${currentViewer.childName || "l'élève"} depuis son compte.`,
@@ -419,7 +434,9 @@ const StudentDevoirsContent = ({ tabData = null }) => {
       etat === "VALIDE";
     const isGraded = etat === "CORRIGE" || etat === "VALIDE";
     const isPending = etat === "EN_ATTENTE_CORRECTION";
-    const overdue = !isSubmitted && isOverdue(ep.dateFinExoEffectif);
+    // Paper evaluation (no online question): nothing to hand in, so never "à faire" nor "en retard".
+    const paper = hasNoOnlineQuestions(ep);
+    const overdue = !isSubmitted && !paper && isOverdue(ep.dateFinExoEffectif);
     return {
       ep,
       etat,
@@ -427,6 +444,7 @@ const StudentDevoirsContent = ({ tabData = null }) => {
       isGraded,
       isPending,
       overdue,
+      paper,
     };
   });
   const inClass = classFilter
@@ -434,8 +452,8 @@ const StudentDevoirsContent = ({ tabData = null }) => {
         (ep._classIds || []).some((id) => String(id) === String(classFilter.id)),
       )
     : categorised;
-  const filtered = inClass.filter(({ isSubmitted, isGraded, overdue }) => {
-    if (activeFilter === "todo") return !isSubmitted && !overdue;
+  const filtered = inClass.filter(({ isSubmitted, isGraded, overdue, paper }) => {
+    if (activeFilter === "todo") return !isSubmitted && !overdue && !paper;
     if (activeFilter === "retard") return overdue;
     if (activeFilter === "soumis") return isSubmitted && !isGraded;
     if (activeFilter === "corriges") return isGraded;
@@ -443,7 +461,7 @@ const StudentDevoirsContent = ({ tabData = null }) => {
   });
   const counts = {
     all: inClass.length,
-    todo: inClass.filter((c) => !c.isSubmitted && !c.overdue).length,
+    todo: inClass.filter((c) => !c.isSubmitted && !c.overdue && !c.paper).length,
     retard: inClass.filter((c) => c.overdue).length,
     soumis: inClass.filter((c) => c.isSubmitted && !c.isGraded).length,
     corriges: inClass.filter((c) => c.isGraded).length,
@@ -469,7 +487,7 @@ const StudentDevoirsContent = ({ tabData = null }) => {
   })();
 
   // ── one devoir card ──
-  const renderCard = ({ ep, etat, isSubmitted, isGraded, isPending, overdue }) => {
+  const renderCard = ({ ep, etat, isSubmitted, isGraded, isPending, overdue, paper }) => {
               const questionCount = (ep.questions || []).length;
               return (
                 <div
@@ -547,10 +565,12 @@ const StudentDevoirsContent = ({ tabData = null }) => {
                         <FontAwesomeIcon icon={faCalendarDays} /> Prévu :{" "}
                         {fmtDate(ep.dateExoPrevue)}
                       </span>
-                      <span className="flex items-center gap-1">
-                        <FontAwesomeIcon icon={faClock} /> À rendre avant :{" "}
-                        {fmtDate(ep.dateFinExoEffectif)}
-                      </span>
+                      {!paper && (
+                        <span className="flex items-center gap-1">
+                          <FontAwesomeIcon icon={faClock} /> À rendre avant :{" "}
+                          {fmtDate(ep.dateFinExoEffectif)}
+                        </span>
+                      )}
                     </div>
 
                     {/* Subjects */}
@@ -572,8 +592,18 @@ const StudentDevoirsContent = ({ tabData = null }) => {
                       </div>
                     )}
 
+                    {/* Paper evaluation: marked by the teacher, note + appreciation once entered */}
+                    {paper && (
+                      <PaperEvaluationNotice
+                        participation={ep.myParticipation}
+                        parentView={viewer.isParentView}
+                        compact
+                        className="mb-3"
+                      />
+                    )}
+
                     {/* Grade */}
-                    {isGraded && ep.myParticipation?.note && (
+                    {!paper && isGraded && ep.myParticipation?.note && (
                       <div
                         className="mb-3 px-3 py-2 rounded-lg flex items-center gap-2"
                         style={{
@@ -600,7 +630,7 @@ const StudentDevoirsContent = ({ tabData = null }) => {
                     )}
 
                     {/* Waiting for correction */}
-                    {isPending && (
+                    {!paper && isPending && (
                       <div
                         className="mb-3 px-3 py-2 rounded-lg flex items-center gap-2"
                         style={{
@@ -626,11 +656,20 @@ const StudentDevoirsContent = ({ tabData = null }) => {
                       <span className="text-xs text-gray-400">
                         {questionCount > 0
                           ? `${questionCount} question${questionCount > 1 ? "s" : ""}`
-                          : ""}
+                          : paper
+                            ? "Évaluation sur papier"
+                            : ""}
                       </span>
 
+                      {/* Paper evaluation: nothing to start nor to hand in */}
+                      {paper && (
+                        <span className="text-xs text-gray-500 italic">
+                          {isGraded ? "Note saisie" : "En attente de la note"}
+                        </span>
+                      )}
+
                       {/* Submitted: open the copy (per-question marks once corrected) */}
-                      {isSubmitted && (
+                      {!paper && isSubmitted && (
                         <button
                           onClick={() =>
                             setResultDevoir({
@@ -651,21 +690,21 @@ const StudentDevoirsContent = ({ tabData = null }) => {
                       )}
 
                       {/* Adult child: answers from their own account */}
-                      {!isSubmitted && !viewer.canAnswer && (
+                      {!paper && !isSubmitted && !viewer.canAnswer && (
                         <span className="text-xs text-gray-500 italic">
                           À rendre par {viewer.childName || "l'élève"}
                         </span>
                       )}
 
                       {/* Deadline passed: it can no longer be started or handed in */}
-                      {!isSubmitted && viewer.canAnswer && overdue && (
+                      {!paper && !isSubmitted && viewer.canAnswer && overdue && (
                         <span className="text-xs text-gray-500 italic">
                           Date limite dépassée
                         </span>
                       )}
 
                       {/* Only show button if not yet submitted and still open */}
-                      {!isSubmitted && viewer.canAnswer && !overdue && (
+                      {!paper && !isSubmitted && viewer.canAnswer && !overdue && (
                         <button
                           onClick={() =>
                             setSelectedDevoir({

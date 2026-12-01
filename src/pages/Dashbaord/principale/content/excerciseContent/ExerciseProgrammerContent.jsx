@@ -23,6 +23,8 @@ import CoursSelectField, {
   toCoursParClasse,
 } from "../../shared/scolarite/CoursSelectField";
 import ChangeCourseModal from "../../shared/scolarite/ChangeCourseModal";
+import DirectGradingSection from "./DirectGradingSection";
+import { hasNoOnlineQuestions } from "./paperEvaluation";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faArrowLeft,
@@ -42,6 +44,7 @@ import {
   faFilter,
   faMagnifyingGlass,
   faPaperPlane,
+  faPenToSquare,
   faPlus,
   faTrashCan,
   faUsers,
@@ -185,6 +188,7 @@ const ExerciseProgrammerContent = () => {
   const [listMode, setListMode] = useState("grouped");
   const [collapsed, setCollapsed] = useState({}); // section key -> true when folded
   const [courseProg, setCourseProg] = useState(null); // prog whose course is being changed
+  const [gradingProg, setGradingProg] = useState(null); // prog opened in "Saisie directe des notes"
 
   // ── Pagination ──
   const PAGE_SIZE = 8;
@@ -508,6 +512,20 @@ const ExerciseProgrammerContent = () => {
                               Autre professeur
                             </span>
                           )}
+                          {hasNoOnlineQuestions(prog) && (
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold border bg-amber-50 text-amber-700 border-amber-100 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-800"
+                              title="Sans question : évaluation sur papier, notes saisies directement"
+                            >
+                              <FontAwesomeIcon
+                                icon={faPenToSquare}
+                                style={{
+                                  fontSize: 10,
+                                }}
+                              />{" "}
+                              Sans question · notes saisies directement
+                            </span>
+                          )}
                         </div>
                         <div className="flex items-center gap-3 text-xs text-gray-500 flex-wrap">
                           <span className="flex items-center gap-1">
@@ -567,6 +585,20 @@ const ExerciseProgrammerContent = () => {
                       </div>
                     </div>
                     <div className="flex items-center gap-1 flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setGradingProg(prog)}
+                        title="Saisie directe des notes (évaluation sur papier)"
+                        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-indigo-200 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/30 dark:text-indigo-200 dark:border-indigo-800 transition-colors"
+                      >
+                        <FontAwesomeIcon
+                          icon={faPenToSquare}
+                          style={{
+                            fontSize: 12,
+                          }}
+                        />
+                        <span className="hidden sm:inline">Saisir les notes</span>
+                      </button>
                       <button
                         aria-label="Voir"
                         onClick={() => setDetailProg(prog)}
@@ -809,6 +841,31 @@ const ExerciseProgrammerContent = () => {
                       </Option>
                     ))}
                   </Select>
+                </Form.Item>
+
+                {/* Exercise without question: paper evaluation, marks entered directly */}
+                <Form.Item
+                  noStyle
+                  shouldUpdate={(prev, cur) => prev.exerciseId !== cur.exerciseId}
+                >
+                  {({ getFieldValue }) =>
+                    hasNoOnlineQuestions(
+                      exercises.find((e) => e.id === getFieldValue("exerciseId")),
+                    ) ? (
+                      <div className="-mt-3 mb-5 flex items-start gap-2 px-3 py-2 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-200 text-xs">
+                        <FontAwesomeIcon
+                          icon={faPenToSquare}
+                          className="mt-0.5 flex-shrink-0"
+                        />
+                        <span>
+                          Sans question : évaluation sur papier, notes saisies
+                          directement. Après la programmation, utilisez «
+                          Saisir les notes » pour renseigner la note et
+                          l'appréciation de chaque élève.
+                        </span>
+                      </div>
+                    ) : null
+                  }
                 </Form.Item>
 
                 <Form.Item
@@ -1474,6 +1531,42 @@ const ExerciseProgrammerContent = () => {
           )
         }
       />
+
+      {/* ── Saisie directe des notes (évaluation sur papier) ── */}
+      <Modal
+        open={!!gradingProg}
+        onCancel={() => setGradingProg(null)}
+        footer={<Button onClick={() => setGradingProg(null)}>Fermer</Button>}
+        title={
+          <div className="flex items-center gap-2 min-w-0">
+            <FontAwesomeIcon
+              icon={faPenToSquare}
+              className="text-indigo-600"
+              style={{
+                fontSize: 18,
+              }}
+            />
+            <span className="truncate">
+              {gradingProg?.nom || "Exercice"}
+              {gradingProg?.classesDiffusees?.length > 0
+                ? ` · ${gradingProg.classesDiffusees.map((c) => c.nom).join(", ")}`
+                : ""}
+            </span>
+          </div>
+        }
+        width={860}
+        destroyOnClose
+      >
+        {gradingProg && (
+          <DirectGradingSection
+            key={gradingProg.id}
+            exerciseProgrammerId={gradingProg.id}
+            hasQuestions={!hasNoOnlineQuestions(gradingProg)}
+            collapsible={false}
+            defaultOpen
+          />
+        )}
+      </Modal>
 
       {/* ── Detail modal ── */}
       <Modal

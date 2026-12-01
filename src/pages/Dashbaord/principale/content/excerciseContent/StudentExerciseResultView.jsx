@@ -13,6 +13,7 @@ import {
   faTrophy,
 } from "@fortawesome/free-solid-svg-icons";
 import QuestionMediaList from "../../../../../components/common/QuestionMediaList";
+import { PaperEvaluationNotice } from "./paperEvaluation";
 
 /**
  * Read-only copy of a submitted devoir (the student's own, or the parent's
@@ -121,6 +122,11 @@ const StudentExerciseResultView = ({
   const correctCount = questions.filter(
     (q) => answers[q.id]?.estCorrecte === true,
   ).length;
+  // No online question: paper evaluation marked directly by the teacher (no copy to show).
+  const paper = !loading && !error && questions.length === 0;
+  // Mark entered directly although the exercise has questions and nothing was answered online.
+  const directMark =
+    graded && questions.length > 0 && Object.keys(answers).length === 0;
 
   return (
     <div className="w-full px-2 py-3">
@@ -142,7 +148,13 @@ const StudentExerciseResultView = ({
             {exerciseName || "Devoir"}
           </h1>
           <p className="text-blue-100 text-xs opacity-80 truncate">
-            {learnerName ? `Copie de ${learnerName}` : "Ma copie"}
+            {paper
+              ? learnerName
+                ? `Évaluation sur papier · ${learnerName}`
+                : "Évaluation sur papier"
+              : learnerName
+                ? `Copie de ${learnerName}`
+                : "Ma copie"}
           </p>
         </div>
       </div>
@@ -165,7 +177,13 @@ const StudentExerciseResultView = ({
           )}
 
           {/* Summary */}
-          {graded ? (
+          {paper ? (
+            <PaperEvaluationNotice
+              participation={participation}
+              parentView={!!learnerName}
+              className="mb-4"
+            />
+          ) : graded ? (
             <div
               className="mb-4 p-4 rounded-xl"
               style={{ background: "#f5f3ff", border: "1px solid #ddd6fe" }}
@@ -199,6 +217,12 @@ const StudentExerciseResultView = ({
                   “{participation.appreciation}”
                 </p>
               )}
+              {directMark && (
+                <p className="mt-2 text-xs text-purple-600">
+                  Note saisie directement par le professeur (évaluation faite
+                  sur papier).
+                </p>
+              )}
             </div>
           ) : (
             <div
@@ -211,18 +235,14 @@ const StudentExerciseResultView = ({
               </span>
             </div>
           )}
-          {fmtDate(participation?.dateFin || participation?.dateSoumission) && (
-            <p className="text-xs text-gray-400 mb-3">
-              Soumis le{" "}
-              {fmtDate(participation?.dateFin || participation?.dateSoumission)}
-            </p>
-          )}
-
-          {questions.length === 0 && !error && (
-            <p className="text-sm text-gray-500 text-center py-8">
-              Aucune question pour ce devoir.
-            </p>
-          )}
+          {!paper &&
+            !directMark &&
+            fmtDate(participation?.dateFin || participation?.dateSoumission) && (
+              <p className="text-xs text-gray-400 mb-3">
+                Soumis le{" "}
+                {fmtDate(participation?.dateFin || participation?.dateSoumission)}
+              </p>
+            )}
 
           <div className="space-y-3">
             {questions.map((q, i) => {

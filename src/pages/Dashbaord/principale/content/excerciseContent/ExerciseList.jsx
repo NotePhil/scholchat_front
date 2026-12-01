@@ -18,6 +18,7 @@ import {
 import { participationExerciseService } from "../../../../../services/exerciseService";
 import { NIVEAUX } from "../../../../../constants/niveaux";
 import { parseServerDate } from "../../../../../utils/dateUtils";
+import { PaperEvaluationNotice } from "./paperEvaluation";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faArrowsRotate,
@@ -470,6 +471,8 @@ const ExerciseList = ({
           isSubmitted,
           isPending: s === "EN_ATTENTE_CORRECTION",
           isEnCours: s === "EN_COURS",
+          // No online question (paper evaluation): nothing for the student to do
+          paper: e.nombreQuestions === 0,
         };
       });
     const STATUS_TABS = [
@@ -481,7 +484,7 @@ const ExerciseList = ({
       {
         key: "todo",
         label: "À faire",
-        count: categorised.filter((c) => !c.isSubmitted).length,
+        count: categorised.filter((c) => !c.isSubmitted && !c.paper).length,
       },
       {
         key: "soumis",
@@ -494,8 +497,8 @@ const ExerciseList = ({
         count: categorised.filter((c) => c.isGraded).length,
       },
     ];
-    const afterStatus = categorised.filter(({ isSubmitted, isGraded }) => {
-      if (statusFilter === "todo") return !isSubmitted;
+    const afterStatus = categorised.filter(({ isSubmitted, isGraded, paper }) => {
+      if (statusFilter === "todo") return !isSubmitted && !paper;
       if (statusFilter === "soumis") return isSubmitted && !isGraded;
       if (statusFilter === "corriges") return isGraded;
       return true;
@@ -612,6 +615,8 @@ const ExerciseList = ({
                 isEnCours,
               }) => {
                 const questionCount = exercise.nombreQuestions ?? 0;
+                // No online question: paper evaluation marked directly by the teacher
+                const paper = exercise.nombreQuestions === 0;
                 const isActive = exercise.etat === "ACTIF";
                 const deadline = parseServerDate(exercise.dateFinExoEffectif);
                 const deadlinePassed =
@@ -743,7 +748,14 @@ const ExerciseList = ({
                             : exercise.description}
                         </Text>
                       )}
-                      {isGraded && participation?.note && (
+                      {paper && (
+                        <PaperEvaluationNotice
+                          participation={participation}
+                          compact
+                          className="mb-2"
+                        />
+                      )}
+                      {!paper && isGraded && participation?.note && (
                         <div
                           className="mb-2 px-2 py-1.5 rounded-lg flex items-center gap-2"
                           style={{
@@ -768,7 +780,7 @@ const ExerciseList = ({
                           )}
                         </div>
                       )}
-                      {isPending && (
+                      {!paper && isPending && (
                         <div
                           className="mb-2 px-2 py-1.5 rounded-lg flex items-center gap-2"
                           style={{
@@ -811,16 +823,24 @@ const ExerciseList = ({
                         <span className="text-xs text-gray-500">
                           {questionCount > 0
                             ? `${questionCount} question${questionCount > 1 ? "s" : ""}`
-                            : "Questions"}
+                            : paper
+                              ? "Évaluation sur papier"
+                              : "Questions"}
                         </span>
+                        {/* Paper evaluation: nothing to start nor to hand in */}
+                        {paper && (
+                          <span className="text-xs text-gray-500 italic">
+                            {isGraded ? "Note saisie" : "En attente de la note"}
+                          </span>
+                        )}
                         {/* Deadline passed: it can no longer be started or handed in */}
-                        {!isSubmitted && deadlinePassed && (
+                        {!paper && !isSubmitted && deadlinePassed && (
                           <span className="text-xs text-gray-500 italic">
                             Date limite dépassée
                           </span>
                         )}
                         {/* Only show action button for non-submitted exercises */}
-                        {!isSubmitted && !deadlinePassed && (
+                        {!paper && !isSubmitted && !deadlinePassed && (
                           <Button
                             type="primary"
                             size="small"

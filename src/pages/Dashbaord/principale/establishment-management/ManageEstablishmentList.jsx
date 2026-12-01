@@ -582,7 +582,7 @@ const ManageEstablishmentList = ({
                     <div className="flex flex-wrap gap-1 sm:gap-2">
                       {establishment.optionEnvoiMailNewClasse && (
                         <span className="px-2 py-0.5 sm:py-1 text-xs bg-green-100 text-green-800 rounded-full">
-                          Email Classes
+                          Validation nouvelle classe
                         </span>
                       )}
                       {establishment.optionTokenGeneral && (

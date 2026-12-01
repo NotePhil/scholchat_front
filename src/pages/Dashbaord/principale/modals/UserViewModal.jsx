@@ -6,6 +6,7 @@ import {
 } from "../../../../utils/professorVerification";
 import { minioS3Service } from "../../../../services/minioS3";
 import { useTranslation } from "../../../../hooks/useTranslation";
+import ClassRightsBadges from "../class-management/components/ClassRightsBadges";
 
 // Extracts the relative storage path from a full Wasabi/MinIO URL.
 // Direct Wasabi URLs require presigned access; we must go through the proxy.
@@ -276,7 +277,14 @@ const ImageModal = ({ isOpen, onClose, images, currentIndex, onNavigate }) => {
     </div>
   );
 };
-const UserViewModal = ({ user: userProp, onClose, onSuccess }) => {
+const UserViewModal = ({
+  user: userProp,
+  onClose,
+  onSuccess,
+  // Ouvert depuis une classe : droits effectifs du membre dans cette classe ({ peutPublier, peutModerer })
+  classRights,
+  classeNom,
+}) => {
   const { t } = useTranslation();
   // Verification status / documents from GET /utilisateurs/{id} (the lists the
   // modal is opened from do not always carry statutVerification).
@@ -855,6 +863,24 @@ const UserViewModal = ({ user: userProp, onClose, onSuccess }) => {
                       </div>
                     </div>
                   </div>
+
+                  {/* Droits effectifs dans la classe (fiche ouverte depuis la gestion d'une classe) */}
+                  {classRights && (
+                    <div className="mb-6 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+                      <p className="m-0 mb-2 text-sm font-medium text-slate-500 flex items-center">
+                        <FontAwesomeIcon
+                          icon={faShield}
+                          className="mr-1"
+                          style={{
+                            fontSize: 14,
+                          }}
+                        />
+                        Droits dans la classe
+                        {classeNom ? ` « ${classeNom} »` : ""}
+                      </p>
+                      <ClassRightsBadges rights={classRights} />
+                    </div>
+                  )}
 
                   {/* User Details Grid */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">

@@ -10,6 +10,9 @@ import { answerDisplayText, expectedAnswerText } from "../../../../../utils/answ
 import { classService } from "../../../../../services/ClassService";
 import { userService } from "../../../../../services/userService";
 import { questionEarned } from "./StudentExerciseResultView";
+import DirectGradingSection from "./DirectGradingSection";
+import { hasNoOnlineQuestions } from "./paperEvaluation";
+import { markOn20 } from "../../../../../utils/scolarite";
 import {
   openingDone,
   openingFailed,
@@ -95,11 +98,14 @@ const ProgrammationCorrections = ({ prog, focusStudentId = null }) => {
   const [questionPages, setQuestionPages] = useState({});
   const STUDENT_PAGE_SIZE = 5;
   const QUESTION_PAGE_SIZE = 3;
+  // Spinner on the first load only: later refreshes (after a saved mark) keep the page — and the
+  // unsaved entries of "Saisie directe des notes" — in place.
+  const firstLoadRef = useRef(true);
   useEffect(() => {
     loadData();
   }, [prog.id]);
   const loadData = async () => {
-    setLoading(true);
+    if (firstLoadRef.current) setLoading(true);
     try {
       // 1. Fetch fresh programmation detail (contains full questions via summary + exerciseId via redacteurId)
       const [freshProg, freshParticipations] = await Promise.all([
@@ -147,6 +153,7 @@ const ProgrammationCorrections = ({ prog, focusStudentId = null }) => {
     } catch (e) {
       console.error(e);
     } finally {
+      firstLoadRef.current = false;
       setLoading(false);
     }
   };
@@ -274,19 +281,42 @@ const ProgrammationCorrections = ({ prog, focusStudentId = null }) => {
         <Spin />
       </div>
     );
+  // Exercise without any online question = paper evaluation: direct grading is the only path.
+  const noQuestions = questions.length === 0;
+  const directGrading = (
+    <DirectGradingSection
+      exerciseProgrammerId={prog.id}
+      maxPoints={noQuestions ? null : maxPoints}
+      hasQuestions={!noQuestions}
+      collapsible={!noQuestions}
+      defaultOpen={noQuestions}
+      onSaved={() => loadData()}
+      className="mb-4"
+    />
+  );
+  if (noQuestions) {
+    return <div>{directGrading}</div>;
+  }
   if (students.length === 0) {
     return (
-      <div className="text-center py-10">
-        <FontAwesomeIcon
-          icon={faUsers}
-          className="text-gray-300 mx-auto mb-2"
-          style={{
-            fontSize: 36,
-          }}
-        />
-        <p className="text-gray-500 text-sm">
-          Aucune soumission pour cette programmation
-        </p>
+      <div>
+        {directGrading}
+        <div className="text-center py-8">
+          <FontAwesomeIcon
+            icon={faUsers}
+            className="text-gray-300 mx-auto mb-2"
+            style={{
+              fontSize: 36,
+            }}
+          />
+          <p className="text-gray-500 text-sm mb-1">
+            Aucune copie en ligne pour cette programmation
+          </p>
+          <p className="text-gray-400 text-xs">
+            Évaluation faite sur papier ? Utilisez « Saisie directe des notes »
+            ci-dessus.
+          </p>
+        </div>
       </div>
     );
   }
@@ -317,6 +347,10 @@ const ProgrammationCorrections = ({ prog, focusStudentId = null }) => {
   };
   return (
     <div>
+      {directGrading}
+      <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
+        Copies en ligne
+      </p>
       {/* Mini stats */}
       <div className="grid grid-cols-3 gap-3 mb-4">
         {[
@@ -366,9 +400,21 @@ const ProgrammationCorrections = ({ prog, focusStudentId = null }) => {
       <div className="space-y-2">
         {paginatedStudents.map((student) => {
           const score = getScore(student);
-          const pct = maxPoints > 0 ? Math.round((score / maxPoints) * 100) : 0;
           const isExpanded = expandedStudent === student.id;
           const etat = student.participation?.etatSoumission;
+          // Corrected copy: the overall mark saved by the teacher (possibly entered directly) wins
+          // over the sum of the per-question points.
+          const savedNote =
+            etat === "CORRIGE" && student.participation?.note
+              ? String(student.participation.note)
+              : null;
+          const savedOn20 = savedNote ? markOn20(savedNote) : null;
+          const pct =
+            savedOn20 !== null
+              ? Math.round((savedOn20 / 20) * 100)
+              : maxPoints > 0
+                ? Math.round((score / maxPoints) * 100)
+                : 0;
           return (
             <div
               key={student.id}
@@ -410,7 +456,7 @@ const ProgrammationCorrections = ({ prog, focusStudentId = null }) => {
                   <span
                     className={`px-3 py-1 rounded-full text-sm font-bold ${pct >= 70 ? "bg-green-100 text-green-700" : pct >= 40 ? "bg-yellow-100 text-yellow-700" : "bg-red-100 text-red-700"}`}
                   >
-                    {score}/{maxPoints}
+                    {savedNote || `${score}/${maxPoints}`}
                   </span>
                   <span className="text-xs text-gray-400">
                     {student.answers.length}/{questions.length}
@@ -928,6 +974,21 @@ const ProgList = ({
             <div className="text-xs text-gray-400 ml-4">
               {fmtDate(prog.dateExoPrevue)}
             </div>
+            {(prog._sansQuestion || prog._aCorriger > 0) && (
+              <div className="flex flex-wrap gap-1 ml-4 mt-1">
+                {prog._sansQuestion && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold border bg-indigo-50 text-indigo-700 border-indigo-100 dark:bg-indigo-900/30 dark:text-indigo-300 dark:border-indigo-800">
+                    Sans question · notes à saisir
+                  </span>
+                )}
+                {prog._aCorriger > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold border bg-orange-50 text-orange-700 border-orange-100 dark:bg-orange-900/30 dark:text-orange-300 dark:border-orange-800">
+                    {prog._aCorriger} copie{prog._aCorriger > 1 ? "s" : ""} à
+                    corriger
+                  </span>
+                )}
+              </div>
+            )}
             {prog.classesDiffusees?.length > 0 && (
               <div className="text-xs text-gray-400 ml-4 truncate">
                 {prog.classesDiffusees.map((c) => c.nom).join(", ")}
@@ -1014,21 +1075,21 @@ const ExerciseCorrectionsContent = ({ tabData = null }) => {
         (a, b) => new Date(b.dateExoPrevue) - new Date(a.dateExoPrevue),
       );
 
-      // Filter: only keep programmations that have at least one submission
-      const withSubmissions = await Promise.all(
-        sorted.map(async (prog) => {
-          try {
-            const participations =
-              await participationExerciseService.getParticipationsByExercise(
-                prog.id,
-              );
-            return participations && participations.length > 0 ? prog : null;
-          } catch {
-            return null;
-          }
-        }),
-      );
-      const filtered = withSubmissions.filter(Boolean);
+      // Every programmation is kept: an exercise nobody handed in online (paper evaluation,
+      // exercise without question) is marked through "Saisie directe des notes". The embedded
+      // participations give the number of online copies still to correct.
+      const filtered = sorted.map((prog) => {
+        const parts = Array.isArray(prog.participations)
+          ? prog.participations
+          : [];
+        return {
+          ...prog,
+          _sansQuestion: hasNoOnlineQuestions(prog),
+          _aCorriger: parts.filter((p) =>
+            ["SOUMIS", "EN_ATTENTE_CORRECTION"].includes(p.etatSoumission),
+          ).length,
+        };
+      });
       setProgrammations(filtered);
       if (filtered.length > 0)
         setSelectedProgId((current) => current || filtered[0].id);
@@ -1164,7 +1225,7 @@ const ExerciseCorrectionsContent = ({ tabData = null }) => {
                 Corrections des Exercices
               </h1>
               <p className="text-purple-100 text-xs">
-                Corrigez les soumissions de vos élèves
+                Corrigez les copies en ligne ou saisissez directement les notes
               </p>
             </div>
           </div>

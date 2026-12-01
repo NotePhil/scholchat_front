@@ -569,6 +569,25 @@ const EditExerciseForm = ({
             </div>
           </div>
 
+          {/* No question yet: paper evaluation, marks entered directly after programming */}
+          {questions.length === 0 && (
+            <div className="rounded-xl px-5 py-3 mb-5 flex items-start gap-2 border border-amber-200 bg-amber-50 text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-200">
+              <FontAwesomeIcon
+                icon={faCircleInfo}
+                className="mt-0.5 flex-shrink-0"
+                style={{
+                  fontSize: 14,
+                }}
+              />
+              <span className="text-xs">
+                <strong>Sans question : évaluation sur papier, notes saisies directement.</strong>{" "}
+                Vous pouvez enregistrer l'exercice tel quel, le programmer pour vos classes, puis
+                renseigner la note et l'appréciation de chaque élève dans{" "}
+                <strong>Corrections › Saisie directe des notes</strong>.
+              </span>
+            </div>
+          )}
+
           {/* Action bar */}
           <div
             className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-3 px-5 py-4 rounded-xl"

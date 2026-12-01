@@ -317,6 +317,42 @@ class ExerciseProgrammerService {
     }
   }
 
+  /** Grille de notation directe (évaluation sur papier) : tous les élèves de l'exercice programmé. */
+  async getGrilleNotationDirecte(exerciseProgrammerId) {
+    try {
+      if (!exerciseProgrammerId) {
+        throw new Error("Exercise Programmer ID is required");
+      }
+      const response = await exerciseProgrammerApi.get(
+        `/participations-exercises/exercise/${exerciseProgrammerId}/notation-directe`
+      );
+      return Array.isArray(response.data) ? response.data : [];
+    } catch (error) {
+      this.handleError(error);
+    }
+  }
+
+  /** Note + appréciation saisies directement par le professeur (participation créée / passée à CORRIGE). */
+  async noterDirectement({ utilisateurId, exerciseProgrammerId, note, appreciation }) {
+    try {
+      if (!utilisateurId || !exerciseProgrammerId) {
+        throw new Error("User ID and Exercise Programmer ID are required");
+      }
+      const response = await exerciseProgrammerApi.put(
+        "/participations-exercises/notation-directe",
+        {
+          utilisateurId,
+          exerciseProgrammerId,
+          note: note === null || note === undefined ? "" : String(note).trim(),
+          appreciation: appreciation ? String(appreciation).trim() : null,
+        }
+      );
+      return response.data;
+    } catch (error) {
+      this.handleError(error);
+    }
+  }
+
   async deleteParticipation(utilisateurId, exerciseProgrammerId) {
     try {
       if (!utilisateurId || !exerciseProgrammerId) {

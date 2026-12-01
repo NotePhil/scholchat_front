@@ -206,7 +206,18 @@ const ClassCourseDetail = ({ classe, course, mode = "learner", eleves = [], onBa
   }, {});
   const visible = mode === "learner" && filter !== "ALL" ? items.filter((e) => e.statut === filter) : items;
 
+  // Exercise without online question: paper evaluation, the teacher enters the mark directly.
+  const isPaperEvaluation = (e) =>
+    e.nbQuestions === 0 || (Array.isArray(e.raw?.questions) && e.raw.questions.length === 0);
+
   const learnerActions = (e) => {
+    if (isPaperEvaluation(e) && e.statut !== "RENDU" && e.statut !== "CORRIGE") {
+      return (
+        <span className="text-xs italic text-gray-500">
+          {viewer.isParentView ? "Évaluation notée par le professeur" : "Évaluation notée par votre professeur"}
+        </span>
+      );
+    }
     if (e.statut === "RENDU" || e.statut === "CORRIGE") {
       return (
         <Button size="small" icon={<FontAwesomeIcon icon={faEye} />} onClick={() => openDoing(e, "result")}>
@@ -274,7 +285,10 @@ const ClassCourseDetail = ({ classe, course, mode = "learner", eleves = [], onBa
                   <Tag color={TYPE_META[e.type]?.color || "default"} className="m-0">
                     {TYPE_META[e.type]?.label || e.type}
                   </Tag>
-                  {mode === "learner" && <StatusPill statut={e.statut} />}
+                  {mode === "learner" &&
+                    !(isPaperEvaluation(e) && (e.statut === "A_FAIRE" || e.statut === "EN_RETARD")) && (
+                      <StatusPill statut={e.statut} />
+                    )}
                 </div>
                 <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-500">
                   {e.dateDebut && (

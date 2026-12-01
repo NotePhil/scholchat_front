@@ -3,6 +3,8 @@ import { minioS3Service } from "../../../../../services/minioS3";
 import { useNavigate } from "react-router-dom";
 import DocumentViewer from "../../../../../components/viewers/DocumentViewer";
 import RichContent from "../../../../../components/richtext/RichContent";
+import { coursService } from "../../../../../services/CoursService";
+import ChapterPreviewList from "./ChapterPreviewList";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faArrowLeft,
@@ -27,10 +29,25 @@ import {
   faUserCheck,
   faUsers,
 } from "@fortawesome/free-solid-svg-icons";
+// Chapters in reading order (ordre, then original position).
+const sortChapters = (chapitres) =>
+  (Array.isArray(chapitres) ? chapitres : [])
+    .map((chapter, index) => ({ chapter, index }))
+    .sort(
+      (a, b) =>
+        (Number(a.chapter?.ordre) || a.index + 1) - (Number(b.chapter?.ordre) || b.index + 1) ||
+        a.index - b.index,
+    )
+    .map(({ chapter }) => chapter);
 const CourseContentView = ({ course, onBack }) => {
   const navigate = useNavigate();
   const tabsRef = useRef(null);
   const [processedChapters, setProcessedChapters] = useState([]);
+  // Chapters shown in the preview ("Détails") and in the "Chapitres" tab: those carried by the course
+  // object, else loaded with the service the course reader uses (GET /cours/{id}/complet).
+  const [chapters, setChapters] = useState(() => sortChapters(course?.chapitres));
+  const [chaptersLoading, setChaptersLoading] = useState(false);
+  const [chaptersError, setChaptersError] = useState(false);
   const [activeTab, setActiveTab] = useState("details");
   const [participants, setParticipants] = useState([]);
   const [courseDocuments, setCourseDocuments] = useState([]);
@@ -51,6 +68,36 @@ const CourseContentView = ({ course, onBack }) => {
       fetchCourseData();
     }
   }, [course]);
+  useEffect(() => {
+    const own = sortChapters(course?.chapitres);
+    setChapters(own);
+    setChaptersError(false);
+    // The list item already carries the chapters with their content: nothing to fetch.
+    const complete = own.length > 0 && own.every((c) => typeof c?.contenu === "string");
+    if (!course?.id || complete) {
+      setChaptersLoading(false);
+      return undefined;
+    }
+    let alive = true;
+    setChaptersLoading(true);
+    coursService
+      .getCoursWithChapitres(course.id)
+      .then((full) => {
+        if (!alive) return;
+        const loaded = sortChapters(full?.chapitres);
+        if (loaded.length > 0 || own.length === 0) setChapters(loaded);
+      })
+      .catch((err) => {
+        console.error("Failed to load course chapters:", err);
+        if (alive && own.length === 0) setChaptersError(true);
+      })
+      .finally(() => {
+        if (alive) setChaptersLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [course?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (processedChapters.length > 0) {
       // Use processedChapters directly (they already have processedContent with proxied URLs)
@@ -314,6 +361,7 @@ const CourseContentView = ({ course, onBack }) => {
   if (!course) {
     return null;
   }
+  const chapterList = processedChapters.length > 0 ? processedChapters : chapters;
   return (
     <div className="full-bleed-page">
       <div className="w-full">
@@ -479,11 +527,11 @@ const CourseContentView = ({ course, onBack }) => {
                 key: "details",
                 label: "Détails",
               },
-              ...(processedChapters.length > 0 || course?.chapitres?.length > 0
+              ...(chapterList.length > 0
                 ? [
                     {
                       key: "chapters",
-                      label: `Chapitres (${processedChapters.length || course?.chapitres?.length || 0})`,
+                      label: `Chapitres (${chapterList.length})`,
                     },
                   ]
                 : []),
@@ -716,6 +764,15 @@ const CourseContentView = ({ course, onBack }) => {
                 </div>
               )}
 
+              {/* Aperçu des chapitres (dépliables) */}
+              <ChapterPreviewList
+                chapters={chapterList}
+                loading={chaptersLoading && chapterList.length === 0}
+                error={chaptersError}
+                renderContent={renderChapterContent}
+                onSeeAll={() => setActiveTab("chapters")}
+              />
+
               {/* Contenu */}
               {course?.contenu && (
                 <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
@@ -839,13 +896,11 @@ const CourseContentView = ({ course, onBack }) => {
                     icon={faBookOpen}
                     className="w-5 h-5 mr-2 text-indigo-600"
                   />
-                  Chapitres du Cours (
-                  {processedChapters.length || course?.chapitres?.length || 0})
+                  Chapitres du Cours ({chapterList.length})
                 </h3>
               </div>
 
-              {(!processedChapters || processedChapters.length === 0) &&
-              (!course?.chapitres || course.chapitres.length === 0) ? (
+              {chapterList.length === 0 ? (
                 <div className="text-center py-12">
                   <div className="mx-auto w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mb-4">
                     <FontAwesomeIcon
@@ -862,10 +917,7 @@ const CourseContentView = ({ course, onBack }) => {
                 </div>
               ) : (
                 <div className="space-y-6">
-                  {(processedChapters.length > 0
-                    ? processedChapters
-                    : course.chapitres
-                  ).map((chapter, index) => (
+                  {chapterList.map((chapter, index) => (
                     <div
                       key={chapter.id || index}
                       className="bg-white rounded-xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden"

@@ -1,5 +1,6 @@
 import axios from "axios";
 import { applyAuthInterceptors, handleAuthenticationError } from "../utils/axiosConfig";
+import { getActiveAccessProfile } from "../utils/roleRules";
 
 export const EtatDemandeAcces = {
   EN_ATTENTE: "EN_ATTENTE",
@@ -86,15 +87,31 @@ class AccederService {
   /**
    * Request access to a class with an activation code
    */
-  async demanderAcces({ utilisateurId, classeId, codeActivation, estParent = false, eleveAssocieId = null }) {
+  async demanderAcces({
+    utilisateurId,
+    classeId,
+    codeActivation,
+    estParent = false,
+    eleveAssocieId = null,
+    profil = undefined,
+  }) {
     try {
       const actualUserId = utilisateurId || this.getUserId();
       if (!actualUserId) {
         throw new Error("User ID not found. Please log in again.");
       }
 
+      // Profil de la demande (ELEVE / PARENT / PROFESSEUR) : celui passé par l'appelant, sinon — pour une
+      // demande faite pour soi-même — le profil ACTIF de la session. Le serveur fait de même (JWT) : un
+      // compte multi-profils connecté en Élève rejoint la classe comme élève, jamais comme professeur.
+      let profilDemande = profil || null;
+      if (!profilDemande) {
+        if (estParent) profilDemande = "PARENT";
+        else if (actualUserId === this.getUserId()) profilDemande = getActiveAccessProfile().profil;
+      }
+
       console.log("Making POST request to:", `${this.apiUrl}/demandes`);
-      console.log("With params:", { actualUserId, classeId, codeActivation, estParent, eleveAssocieId });
+      console.log("With params:", { actualUserId, classeId, codeActivation, estParent, eleveAssocieId, profilDemande });
 
       const response = await accederAxios.post(`${this.apiUrl}/demandes`, null, {
         params: {
@@ -103,6 +120,7 @@ class AccederService {
           codeActivation,
           estParent,
           eleveAssocieId,
+          ...(profilDemande ? { profil: profilDemande } : {}),
         },
         headers: {
           "Content-Type": "application/json",

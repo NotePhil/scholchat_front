@@ -10,6 +10,7 @@ import { fmtNote20, loadClassExercises } from "../../../../utils/scolarite";
 import ParentClassManagementModal from "./ParentClassManagementModal";
 import AddChildModal from "./AddChildModal";
 import JoinClassModal from "../../../../components/common/JoinClassModal";
+import { getActiveAccessProfile } from "../../../../utils/roleRules";
 import {
   openingDone,
   openingFailed,
@@ -404,6 +405,8 @@ const StudentClassList = ({ isParentView = false, tabData = null }) => {
         codeActivation: code,
         estParent: isParentView,
         eleveAssocieId: isParentView ? childId : null,
+        // Profil de la demande = profil actif (parent pour un enfant, sinon élève) — jamais redemandé.
+        profil: isParentView ? "PARENT" : getActiveAccessProfile().profil || "ELEVE",
       });
       message.success("Demande envoyée avec succès");
       setAccessMap((prev) => ({

@@ -6,9 +6,9 @@ import {
   Space,
   Popconfirm,
   Tooltip,
-  Switch,
   message,
 } from "antd";
+import ClassRightsBadges from "./ClassRightsBadges";
 import { scholchatService } from "../../../../../services/ScholchatService";
 import {
   accessRequestLabel,
@@ -18,6 +18,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faCheck,
   faEye,
+  faShield,
   faTrash,
   faUserXmark,
   faXmark,
@@ -31,8 +32,8 @@ const UserTables = ({
   onDeleteUser,
   onApproveRequest,
   onRejectRequest,
-  onTogglePublicationRights,
-  publicationRightsMap,
+  onManageRights,
+  getMemberRights,
   currentTab,
   classId,
   userRole,
@@ -145,37 +146,23 @@ const UserTables = ({
           key: "matriculeProfesseur",
         },
         {
-          title: "Droit de publication",
-          key: "droitPublication",
-          render: (_, record) => {
-            if (!isModerator) return null;
-            // A professor cannot toggle their own publication rights
-            const isSelf = currentUserId && record.id === currentUserId;
-            const hasRight = publicationRightsMap?.[record.id] ?? false;
-            if (isSelf) {
-              return (
-                <Tooltip title="Vous ne pouvez pas modifier vos propres droits de publication">
-                  <Switch
-                    size="small"
-                    checked={hasRight}
-                    checkedChildren="Oui"
-                    unCheckedChildren="Non"
-                    disabled
-                  />
-                </Tooltip>
-              );
-            }
-            return (
-              <Switch
-                size="small"
-                checked={hasRight}
-                checkedChildren="Oui"
-                unCheckedChildren="Non"
-                onChange={(checked) =>
-                  onTogglePublicationRights?.(record, checked)
-                }
-              />
-            );
+          // Droits EFFECTIFS dans la classe (peutPublier / peutModerer), visibles par tout gestionnaire :
+          // créateur / modérateur, gestionnaire de l'établissement, administrateur.
+          title: "Droits dans la classe",
+          key: "droitsClasse",
+          render: (_, record) => (
+            <ClassRightsBadges rights={getMemberRights?.(record) || record} />
+          ),
+          filters: [
+            { text: "Peut publier", value: "publier" },
+            { text: "Peut modérer", value: "moderer" },
+            { text: "Lecture seule", value: "lecture" },
+          ],
+          onFilter: (value, record) => {
+            const r = getMemberRights?.(record) || record;
+            if (value === "publier") return !!r.peutPublier;
+            if (value === "moderer") return !!r.peutModerer;
+            return !r.peutPublier && !r.peutModerer;
           },
         },
         {
@@ -393,7 +380,7 @@ const UserTables = ({
     const actionColumn = {
       title: "Actions",
       key: "actions",
-      width: type === "access-requests" ? 150 : 150,
+      width: type === "professeurs" ? 230 : 150,
       render: (_, record) => (
         <Space size="small">
           <Tooltip title="Voir les détails">
@@ -429,6 +416,21 @@ const UserTables = ({
             </>
           ) : (
             <>
+              {/* Droits (publier / modérer) : tout gestionnaire de la classe, sauf sur sa propre ligne */}
+              {type === "professeurs" &&
+                isModerator &&
+                onManageRights &&
+                !(currentUserId && record.id === currentUserId) && (
+                  <Tooltip title="Gérer les droits (publier / modérer)">
+                    <Button
+                      icon={<FontAwesomeIcon icon={faShield} />}
+                      size="small"
+                      onClick={() => onManageRights(record)}
+                    >
+                      Droits
+                    </Button>
+                  </Tooltip>
+                )}
               {isModerator && (
                 <>
                   {/* Hide remove button for the connected user's own row */}
@@ -491,7 +493,8 @@ const UserTables = ({
           sorter: (a, b) => new Date(a.dateDemande) - new Date(b.dateDemande),
         },
         {
-          title: "Type",
+          // Profil sous lequel la demande a été faite (profil actif du demandeur), pas le type du compte
+          title: "Profil de la demande",
           dataIndex: "typeUtilisateur",
           key: "typeUtilisateur",
           render: (type) => (

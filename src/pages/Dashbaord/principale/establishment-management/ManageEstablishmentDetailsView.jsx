@@ -33,6 +33,7 @@ import {
   getClassActionTexts,
 } from "../../../../utils/classActionConfirm";
 import UserViewModal from "../modals/UserViewModal";
+import ClassRejectModal from "../../../../components/common/ClassRejectModal";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faArrowLeft,
@@ -101,6 +102,8 @@ const ManageEstablishmentDetailsView = ({
   const [isProfessorModalOpen, setIsProfessorModalOpen] = useState(false);
   const [selectedClassView, setSelectedClassView] = useState(null);
   const [isClassViewModalOpen, setIsClassViewModalOpen] = useState(false);
+  // Class being rejected (ClassRejectModal open) — null when closed.
+  const [classToReject, setClassToReject] = useState(null);
   // Bumped after every action that changes the establishment's classes so the
   // offer panel silently re-reads its "Classes x / max" counter.
   const [offreRefreshKey, setOffreRefreshKey] = useState(0);
@@ -392,29 +395,29 @@ const ManageEstablishmentDetailsView = ({
       setActionLoading(null);
     }
   };
+  // Rejet d'une classe en attente : le motif (libellé, ou « Autre : commentaire ») est choisi dans
+  // ClassRejectModal puis envoyé au serveur, qui le reprend dans la notification du professeur.
   const handleRejectClass = (cls) => {
+    setClassToReject(cls);
+  };
+  const confirmRejectClass = async (motif) => {
+    const cls = classToReject;
+    if (!cls) return;
     const texts = getClassActionTexts("reject", cls.nom);
-    confirmClassAction({
-      action: "reject",
-      className: cls.nom,
-      onConfirm: async () => {
-        try {
-          setActionLoading(`reject-${cls.id}`);
-          await classService.rejeterClasse(
-            cls.id,
-            "Rejetée par l'établissement",
-          );
-          message.success(texts.success);
-          fetchEstablishmentClasses();
-          bumpOffreRefresh();
-        } catch (error) {
-          console.error("Error rejecting class:", error);
-          message.error(backendErrorMessage(error, texts.error));
-        } finally {
-          setActionLoading(null);
-        }
-      },
-    });
+    try {
+      setActionLoading(`reject-${cls.id}`);
+      await classService.rejeterClasse(cls.id, motif);
+    } catch (error) {
+      console.error("Error rejecting class:", error);
+      // Rethrown: the modal stays open and shows the message inline.
+      throw new Error(backendErrorMessage(error, texts.error));
+    } finally {
+      setActionLoading(null);
+    }
+    setClassToReject(null);
+    message.success(texts.success);
+    fetchEstablishmentClasses();
+    bumpOffreRefresh();
   };
   const handleDeleteClass = (cls) => {
     const texts = getClassActionTexts("delete", cls.nom);
@@ -1079,6 +1082,69 @@ const ManageEstablishmentDetailsView = ({
         )}
       </Card>
 
+      {/* Options de configuration — lecture seule, visibles sans passer par « Modifier » */}
+      {!editing && (
+        <Card
+          title={
+            <Space>
+              <FontAwesomeIcon icon={faGear} style={{ color: "#1890ff" }} />
+              <span>Options de configuration</span>
+            </Space>
+          }
+          className="mb-6"
+        >
+          <Row gutter={[16, 16]}>
+            {[
+              {
+                key: "validation",
+                icon: faEnvelope,
+                label: "Validation nouvelle classe",
+                active: establishment.optionEnvoiMailNewClasse === true,
+                hint: establishment.optionEnvoiMailNewClasse
+                  ? "Chaque nouvelle classe doit être validée par l'établissement avant d'être active."
+                  : "Les nouvelles classes sont actives dès leur création, sans validation.",
+              },
+              {
+                key: "code",
+                icon: faBuildingColumns,
+                label: "Code unique",
+                active: establishment.optionTokenGeneral === true,
+                hint: establishment.optionTokenGeneral
+                  ? "Le code unique de l'établissement est exigé pour y créer une classe."
+                  : "Aucun code unique n'est exigé pour créer une classe dans l'établissement.",
+              },
+            ].map((option) => (
+              <Col xs={24} md={12} key={option.key}>
+                <div className="h-full p-4 bg-gray-50 border border-gray-200 rounded-lg">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <FontAwesomeIcon
+                        icon={option.icon}
+                        className="text-gray-500 flex-shrink-0"
+                      />
+                      <span className="font-semibold text-gray-800">
+                        {option.label}
+                      </span>
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold flex-shrink-0 ${
+                        option.active
+                          ? "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300"
+                          : "bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+                      }`}
+                    >
+                      <FontAwesomeIcon icon={option.active ? faCheck : faXmark} />
+                      {option.active ? "Activée" : "Désactivée"}
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-500 mt-2 mb-0">{option.hint}</p>
+                </div>
+              </Col>
+            ))}
+          </Row>
+        </Card>
+      )}
+
       {/* Offre / Forfait */}
       <div className="mb-6">
         <OffreInfoPanel
@@ -1089,8 +1155,8 @@ const ManageEstablishmentDetailsView = ({
         />
       </div>
 
-      {/* Configuration Options */}
-      {editing /* Edit Form */ ? (
+      {/* Edit Form */}
+      {editing ? (
         <Card title="Modifier les informations" className="mb-6">
           <Form form={form} layout="vertical" onFinish={handleSave}>
             <Row gutter={[24, 24]}>
@@ -1362,59 +1428,8 @@ const ManageEstablishmentDetailsView = ({
               </Col>
             </Row>
           </Form>
-        </Card> /* Configuration Options Card */
-      ) : (
-        <Card title="Options de Configuration" className="mb-6">
-          <Row gutter={[24, 16]}>
-            <Col xs={24} md={8}>
-              <div className="flex justify-between items-center p-3 bg-gray-50 rounded">
-                <Text>Validation nouvelle classe</Text>
-                <Tag
-                  color={
-                    establishment.optionEnvoiMailNewClasse ? "green" : "default"
-                  }
-                >
-                  {establishment.optionEnvoiMailNewClasse
-                    ? "Activé"
-                    : "Désactivé"}
-                </Tag>
-              </div>
-            </Col>
-            <Col xs={24} md={8}>
-              <div className="p-4 bg-gradient-to-r from-purple-50 to-purple-100 border border-purple-200 rounded-lg">
-                <div className="flex justify-between items-center mb-2">
-                  <Text
-                    strong
-                    style={{
-                      color: "#7c3aed",
-                      fontSize: "16px",
-                    }}
-                  >
-                    Code Unique
-                  </Text>
-                  <Tag color={establishment.codeUnique ? "purple" : "default"}>
-                    {establishment.codeUnique ? "Activé" : "Désactivé"}
-                  </Tag>
-                </div>
-                {establishment.codeUnique && (
-                  <div className="mt-2 p-2 bg-white border border-purple-200 rounded">
-                    <Text
-                      code
-                      copyable
-                      style={{
-                        fontSize: "14px",
-                        fontWeight: "600",
-                      }}
-                    >
-                      {establishment.codeUnique}
-                    </Text>
-                  </div>
-                )}
-              </div>
-            </Col>
-          </Row>
         </Card>
-      )}
+      ) : null}
 
       {/* Data Tabs */}
       {!editing && (
@@ -1653,6 +1668,14 @@ const ManageEstablishmentDetailsView = ({
           </Descriptions>
         )}
       </Modal>
+
+      {/* Rejet d'une classe : motif (libellé) ou « Autre » + commentaire obligatoire */}
+      <ClassRejectModal
+        open={!!classToReject}
+        className={classToReject?.nom}
+        onConfirm={confirmRejectClass}
+        onCancel={() => setClassToReject(null)}
+      />
     </div>
   );
 };

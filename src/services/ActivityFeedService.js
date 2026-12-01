@@ -14,6 +14,22 @@ const activityFeedApi = axios.create({
 
 applyAuthInterceptors(activityFeedApi);
 
+/**
+ * Erreur d'un appel /evenements : le message du serveur tel quel quand il y en a un (ex. 400 « La date
+ * de fin est obligatoire », 403 « changez de profil… »), sinon l'ancien libellé technique.
+ */
+const eventApiError = (error, fallbackPrefix) => {
+  const serverMessage = error?.response?.data?.message;
+  const wrapped = new Error(
+    typeof serverMessage === "string" && serverMessage.trim()
+      ? serverMessage
+      : `${fallbackPrefix}: ${error?.message || "unknown error"}`
+  );
+  wrapped.status = error?.response?.status;
+  wrapped.serverMessage = !!serverMessage;
+  return wrapped;
+};
+
 class ActivityFeedService {
   getCurrentUser() {
     try {
@@ -212,7 +228,7 @@ class ActivityFeedService {
       console.error("Failed to update event:", error);
       console.error("Error details:", error.response?.data);
       
-      throw new Error(`Failed to update event: ${error.response?.data?.message || error.message}`);
+      throw eventApiError(error, "Failed to update event");
     }
   }
 
@@ -229,7 +245,7 @@ class ActivityFeedService {
       console.error("Failed to delete event:", error);
       console.error("Error details:", error.response?.data);
       
-      throw new Error(`Failed to delete event: ${error.response?.data?.message || error.message}`);
+      throw eventApiError(error, "Failed to delete event");
     }
   }
 
@@ -280,13 +296,15 @@ class ActivityFeedService {
       console.error("Failed to create event:", error);
       console.error("Error details:", error.response?.data);
       
-      if (error.response?.status === 400 && eventData.medias?.length > 0) {
+      // 400 lié aux dates (fin obligatoire / postérieure au début) : inutile de réessayer sans médias.
+      const dateRefused = /date de fin|heureFin/i.test(error.response?.data?.message || "");
+      if (error.response?.status === 400 && eventData.medias?.length > 0 && !dateRefused) {
         console.warn('Retrying event creation without media due to error');
         const eventWithoutMedia = { ...eventData, medias: [] };
         return this.createEvent(eventWithoutMedia);
       }
       
-      throw new Error(`Failed to create event: ${error.response?.data?.message || error.message}`);
+      throw eventApiError(error, "Failed to create event");
     }
   }
 }

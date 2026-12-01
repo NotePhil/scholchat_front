@@ -30,6 +30,31 @@ export const getSessionRole = () => normalizeRoleName(localStorage.getItem("user
 
 export const isStudentSession = () => getSessionRole() === "STUDENT";
 
+/** Élève ou parent : profils « lecture » — rien n'y est publié, modifié ni géré (le serveur répond 403). */
+export const isLearnerSession = () => ["STUDENT", "PARENT"].includes(getSessionRole());
+
+/**
+ * Profil sous lequel une demande d'accès à une classe est envoyée : toujours le profil ACTIF de la
+ * session (celui affiché dans l'en-tête), jamais un choix refait dans la fenêtre de demande.
+ * → { profil: "ELEVE" | "PARENT" | "PROFESSEUR" | null, label, estParent }
+ */
+export const getActiveAccessProfile = (sessionRole = getSessionRole()) => {
+  switch (normalizeRoleName(sessionRole)) {
+    case "STUDENT":
+      return { profil: "ELEVE", label: "Élève", estParent: false };
+    case "PARENT":
+      return { profil: "PARENT", label: "Parent", estParent: true };
+    case "PROFESSOR":
+      return { profil: "PROFESSEUR", label: "Professeur", estParent: false };
+    case "ADMIN":
+      return { profil: null, label: "Administrateur", estParent: false };
+    case "GESTIONNAIRE":
+      return { profil: null, label: "Gestionnaire", estParent: false };
+    default:
+      return { profil: null, label: "", estParent: false };
+  }
+};
+
 /** Roles the account may still add, given every role it holds and the session role. */
 export const getAddableRoles = (heldRoles = [], sessionRole = getSessionRole()) => {
   const session = normalizeRoleName(sessionRole);

@@ -7,6 +7,7 @@ import ManageClassDetailsView from "../../class-management/ManageClassDetailsVie
 import { useTranslation } from "../../../../../hooks/useTranslation";
 import { useSelector } from "react-redux";
 import ParentClassManagementModal from "../../ParentSidebar/ParentClassManagementModal";
+import { getActiveAccessProfile } from "../../../../../utils/roleRules";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faLock,
@@ -43,6 +44,7 @@ const ManageClassContent = ({ onBack, tabData, setActiveTab }) => {
     .replace("ROLE_", "");
   const isAdmin =
     currentUserRole === "ADMIN" || currentUserRole === "ADMINISTRATEUR";
+  const isProfessorSession = getActiveAccessProfile().profil === "PROFESSEUR";
 
   // Update selected class if tabData changes (e.g. from notification)
   useEffect(() => {
@@ -260,10 +262,13 @@ const ManageClassContent = ({ onBack, tabData, setActiveTab }) => {
   // Submit access request (called from ParentClassManagementModal)
   const handleRequestAccess = async (cls, activationCode) => {
     try {
+      // Profil de la demande = profil actif (Professeur ici) : c'est ce qui donne le droit de publier à
+      // l'approbation, y compris pour une classe où le compte est déjà membre comme élève ou parent.
       await AccederService.demanderAcces({
         utilisateurId: userId,
         classeId: cls.id,
         codeActivation: activationCode,
+        profil: getActiveAccessProfile().profil,
       });
       // Close ALL modals first, then show success
       setJoinDetailsOpen(false);
@@ -374,8 +379,9 @@ const ManageClassContent = ({ onBack, tabData, setActiveTab }) => {
                     Rejoindre une autre classe
                   </p>
                   <p className="text-xs text-indigo-500 mt-0.5 hidden sm:block">
-                    Recherchez une classe par nom, niveau ou code et demandez
-                    l'accès.
+                    {isProfessorSession
+                      ? "Entrez le code de la classe : la demande part avec votre profil Professeur et vous donnera le droit d'y publier, même si vous en êtes déjà membre comme élève ou parent."
+                      : "Entrez le code de la classe et demandez l'accès."}
                   </p>
                 </div>
               </div>

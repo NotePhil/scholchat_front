@@ -39,6 +39,8 @@ import {
   ChildCare as ChildCareIcon,
 } from "@mui/icons-material";
 import parentService from "../../../../services/parentService";
+import ActiveProfileNotice from "../../../../components/common/ActiveProfileNotice";
+import { getActiveAccessProfile } from "../../../../utils/roleRules";
 
 const ParentClassManagementModal = ({
   open,
@@ -412,6 +414,16 @@ const ParentClassManagementModal = ({
                 ? "Le code d'activation a été automatiquement rempli suite à votre recherche. Confirmez votre demande d'accès à cette classe."
                 : "Pour demander l'accès à cette classe, veuillez entrer le code d'activation fourni par l'établissement ou le modérateur."}
             </DialogContentText>
+
+            {/* Profil de la demande : lecture seule, c'est le profil actif (jamais redemandé) */}
+            <ActiveProfileNotice
+              className="mb-4"
+              profile={
+                isParentView
+                  ? { profil: "PARENT", label: "Parent", estParent: true }
+                  : getActiveAccessProfile()
+              }
+            />
 
             {/* Child selector — parent view only */}
             {isParentView && (

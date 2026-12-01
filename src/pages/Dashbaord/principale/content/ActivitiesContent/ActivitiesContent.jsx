@@ -63,6 +63,7 @@ import {
 import {
   computeEventStatus,
   EVENT_STATUS_META,
+  eventEndDateError,
 } from "../../../../../utils/eventStatus";
 const Calendar = asIconComponent(faCalendarDays);
 const Clock = asIconComponent(faClock);
@@ -680,6 +681,11 @@ const ActivitiesContent = ({ tabData = null }) => {
   const [showFilterPopup, setShowFilterPopup] = useState(false);
   const [loading, setLoading] = useState(false);
   const [createFormError, setCreateFormError] = useState("");
+  // Date de fin OBLIGATOIRE (création et modification) : l'erreur s'affiche sous le champ dès qu'il a été
+  // quitté ou qu'un enregistrement a été tenté.
+  const [createEndTouched, setCreateEndTouched] = useState(false);
+  const [editEndTouched, setEditEndTouched] = useState(false);
+  const [editFormError, setEditFormError] = useState("");
   const [formData, setFormData] = useState({
     titre: "",
     description: "",
@@ -698,6 +704,24 @@ const ActivitiesContent = ({ tabData = null }) => {
   const [editingActivity, setEditingActivity] = useState(null);
   const [editFormData, setEditFormData] = useState({});
   const [editLoading, setEditLoading] = useState(false);
+  // Erreur du champ « Fin » : « obligatoire » une fois le champ quitté / l'enregistrement tenté ;
+  // « postérieure au début » dès que les deux dates sont saisies.
+  const createEndRawError = eventEndDateError(formData.heureDebut, formData.heureFin);
+  const createEndError =
+    createEndRawError && (createEndTouched || formData.heureFin)
+      ? createEndRawError
+      : "";
+  const editEndRawError = eventEndDateError(
+    editFormData.heureDebut,
+    editFormData.heureFin,
+  );
+  const editEndError =
+    editEndRawError && (editEndTouched || editFormData.heureFin)
+      ? editEndRawError
+      : "";
+  useEffect(() => {
+    if (!showCreateForm) setCreateEndTouched(false);
+  }, [showCreateForm]);
   const [deletingId, setDeletingId] = useState(null);
   const [editUploadedImages, setEditUploadedImages] = useState([]);
   const [editUploading, setEditUploading] = useState(false);
@@ -963,9 +987,10 @@ const ActivitiesContent = ({ tabData = null }) => {
         filtered = activities.filter((a) => a.isParticipating);
         break;
       case "past":
-        // Events whose start time has already passed (viewers only)
+        // Événements TERMINÉS (viewers only) : fin dépassée. Un événement commencé sans date de fin
+        // reste « En cours », il n'est jamais rangé dans « Passés ».
         filtered = activities.filter(
-          (a) => a.heureDebut && new Date(a.heureDebut) <= now,
+          (a) => computeEventStatus(a) === "PASSE",
         );
         break;
       default:
@@ -1395,6 +1420,10 @@ const ActivitiesContent = ({ tabData = null }) => {
       );
       return;
     }
+    if (eventEndDateError(formData.heureDebut, formData.heureFin)) {
+      setCreateEndTouched(true);
+      return;
+    }
     setLoading(true);
     try {
       const eventData = {
@@ -1598,7 +1627,9 @@ const ActivitiesContent = ({ tabData = null }) => {
     if (!comment?.id || String(comment.id).startsWith("temp-")) return false;
     const me = localStorage.getItem("userId");
     const admin = isAdmin || (localStorage.getItem("userRole") || "").toUpperCase().includes("ADMIN");
-    return admin || (!!me && (comment.createdById === me || activity.createurId === me));
+    // L'auteur de la publication ne modère pas les commentaires depuis son profil élève / parent.
+    const moderatesAsAuthor = activity.createurId === me && !isStudent && !isParent;
+    return admin || (!!me && (comment.createdById === me || moderatesAsAuthor));
   };
   const handleDeleteComment = async () => {
     if (!confirmDeleteComment) return;
@@ -1633,6 +1664,8 @@ const ActivitiesContent = ({ tabData = null }) => {
     alert(t("activities.actions.shareDemo"));
   };
   const openEditModal = (activity) => {
+    setEditEndTouched(false);
+    setEditFormError("");
     setEditFormData({
       titre: activity.titre || "",
       description: activity.description || "",
@@ -1673,11 +1706,11 @@ const ActivitiesContent = ({ tabData = null }) => {
       !editFormData.heureDebut
     )
       return;
-    if (
-      editFormData.heureFin &&
-      new Date(editFormData.heureFin) <= new Date(editFormData.heureDebut)
-    ) {
-      alert("La date de fin doit être postérieure à la date de début.");
+    setEditFormError("");
+    if (eventEndDateError(editFormData.heureDebut, editFormData.heureFin)) {
+      // Erreur affichée sous le champ « Fin » (ramené à l'écran)
+      setEditEndTouched(true);
+      document.getElementById("event-edit-end")?.focus();
       return;
     }
     setEditLoading(true);
@@ -1718,10 +1751,11 @@ const ActivitiesContent = ({ tabData = null }) => {
     } catch (error) {
       if (error?.saveAborted) return;
       console.error("Error updating event:", error);
-      alert(
-        error?.uploadFailed
+      // Message du serveur tel quel (400 date de fin, 403 profil élève/parent…), dans la fenêtre
+      setEditFormError(
+        error?.uploadFailed || error?.serverMessage
           ? error.message
-          : `Échec de la mise à jour: ${error.message}`,
+          : `Échec de la mise à jour : ${error.message}`,
       );
     } finally {
       setEditLoading(false);
@@ -1768,13 +1802,10 @@ const ActivitiesContent = ({ tabData = null }) => {
       );
       return;
     }
-    if (
-      formData.heureFin &&
-      new Date(formData.heureFin) <= new Date(formData.heureDebut)
-    ) {
-      setCreateFormError(
-        "La date de fin doit être postérieure à la date de début.",
-      );
+    if (eventEndDateError(formData.heureDebut, formData.heureFin)) {
+      // Erreur affichée sous le champ « Fin » (ramené à l'écran)
+      setCreateEndTouched(true);
+      document.getElementById("event-create-end")?.focus();
       return;
     }
     setLoading(true);
@@ -1808,6 +1839,7 @@ const ActivitiesContent = ({ tabData = null }) => {
       await activityFeedService.createEvent(eventData);
       setShowCreateForm(false);
       setCreateFormError("");
+      setCreateEndTouched(false);
       setFormData({
         titre: "",
         description: "",
@@ -1871,7 +1903,7 @@ const ActivitiesContent = ({ tabData = null }) => {
                     participating: activities.filter((a) => a.isParticipating)
                       .length,
                     past: activities.filter(
-                      (a) => a.heureDebut && new Date(a.heureDebut) <= now,
+                      (a) => computeEventStatus(a) === "PASSE",
                     ).length,
                   };
                   const count = counts[item.key] ?? 0;
@@ -2319,20 +2351,43 @@ const ActivitiesContent = ({ tabData = null }) => {
                               />
                             </div>
                             <div className="min-w-0">
-                              <label className="block text-[10px] font-black uppercase tracking-widest text-gray-900 dark:text-white mb-2">
+                              <label
+                                htmlFor="event-create-end"
+                                className="block text-[10px] font-black uppercase tracking-widest text-gray-900 dark:text-white mb-2"
+                              >
                                 {t(
                                   "activities.form.endTime",
-                                  "Heure Fin (Optionnel)",
-                                )}
+                                  "Date & Heure Fin",
+                                )}{" "}
+                                *
                               </label>
                               <input
+                                id="event-create-end"
                                 type="datetime-local"
+                                required
+                                min={formData.heureDebut || undefined}
                                 value={formData.heureFin}
                                 onChange={(e) =>
                                   handleInputChange("heureFin", e.target.value)
                                 }
-                                className="w-full min-w-0 px-4 py-4 bg-gray-50 dark:bg-gray-900 border border-gray-100 dark:border-white/5 text-gray-900 dark:text-white rounded-2xl focus:ring-2 focus:ring-blue-500 outline-none transition-all font-bold text-xs"
+                                onBlur={() => setCreateEndTouched(true)}
+                                aria-invalid={!!createEndError}
+                                aria-describedby={
+                                  createEndError
+                                    ? "event-create-end-error"
+                                    : undefined
+                                }
+                                className={`w-full min-w-0 px-4 py-4 bg-gray-50 dark:bg-gray-900 border text-gray-900 dark:text-white rounded-2xl focus:ring-2 outline-none transition-all font-bold text-xs ${createEndError ? "border-red-400 dark:border-red-500 focus:ring-red-400" : "border-gray-100 dark:border-white/5 focus:ring-blue-500"}`}
                               />
+                              {createEndError && (
+                                <p
+                                  id="event-create-end-error"
+                                  role="alert"
+                                  className="mt-1.5 text-[11px] font-semibold text-red-600 dark:text-red-400"
+                                >
+                                  {createEndError}
+                                </p>
+                              )}
                             </div>
                           </div>
 
@@ -2674,7 +2729,11 @@ const ActivitiesContent = ({ tabData = null }) => {
                                 // Same rule the server enforces on PUT/DELETE /evenements (and the
                                 // mobile app): the author or an admin. Sharing a class is not enough —
                                 // a parent or student must never see edit / delete on a teacher's post.
-                                const canEdit = isAdmin || isCreator;
+                                // Profil actif élève ou parent : jamais de modification / suppression,
+                                // même si le compte est l'auteur (publié depuis son profil professeur) —
+                                // le serveur répond 403 « changez de profil ».
+                                const canEdit =
+                                  (isAdmin || isCreator) && !isStudent && !isParent;
                                 return (
                                   canEdit && (
                                     <div className="flex items-center gap-1 flex-shrink-0">
@@ -3510,11 +3569,17 @@ const ActivitiesContent = ({ tabData = null }) => {
                     />
                   </div>
                   <div className="min-w-0">
-                    <label className="block text-[10px] font-black uppercase tracking-widest text-gray-900 dark:text-white mb-2">
-                      Fin
+                    <label
+                      htmlFor="event-edit-end"
+                      className="block text-[10px] font-black uppercase tracking-widest text-gray-900 dark:text-white mb-2"
+                    >
+                      Fin *
                     </label>
                     <input
+                      id="event-edit-end"
                       type="datetime-local"
+                      required
+                      min={editFormData.heureDebut || undefined}
                       value={editFormData.heureFin}
                       onChange={(e) =>
                         setEditFormData((p) => ({
@@ -3522,8 +3587,22 @@ const ActivitiesContent = ({ tabData = null }) => {
                           heureFin: e.target.value,
                         }))
                       }
-                      className="w-full min-w-0 px-4 py-4 bg-gray-50 dark:bg-gray-900 border border-gray-100 dark:border-white/5 dark:text-white rounded-2xl focus:ring-2 focus:ring-blue-500 outline-none font-bold text-xs"
+                      onBlur={() => setEditEndTouched(true)}
+                      aria-invalid={!!editEndError}
+                      aria-describedby={
+                        editEndError ? "event-edit-end-error" : undefined
+                      }
+                      className={`w-full min-w-0 px-4 py-4 bg-gray-50 dark:bg-gray-900 border dark:text-white rounded-2xl focus:ring-2 outline-none font-bold text-xs ${editEndError ? "border-red-400 dark:border-red-500 focus:ring-red-400" : "border-gray-100 dark:border-white/5 focus:ring-blue-500"}`}
                     />
+                    {editEndError && (
+                      <p
+                        id="event-edit-end-error"
+                        role="alert"
+                        className="mt-1.5 text-[11px] font-semibold text-red-600 dark:text-red-400"
+                      >
+                        {editEndError}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -3741,13 +3820,26 @@ const ActivitiesContent = ({ tabData = null }) => {
                 )}
               </div>
               <div
-                className="sticky bottom-0 bg-white/80 dark:bg-gray-800/80 backdrop-blur-xl border-t border-gray-100 dark:border-white/5 p-6 flex gap-4 z-20"
+                className="sticky bottom-0 bg-white/80 dark:bg-gray-800/80 backdrop-blur-xl border-t border-gray-100 dark:border-white/5 p-6 space-y-3 z-20"
                 style={{
                   paddingBottom: isMobile
                     ? "calc(env(safe-area-inset-bottom, 24px) + 24px)"
                     : "24px",
                 }}
               >
+                {editFormError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 px-4 py-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-2xl text-red-700 dark:text-red-300 text-xs font-medium"
+                  >
+                    <FontAwesomeIcon
+                      icon={faXmark}
+                      className="w-4 h-4 flex-shrink-0 mt-0.5"
+                    />
+                    <span>{editFormError}</span>
+                  </div>
+                )}
+                <div className="flex gap-4">
                 <button
                   onClick={() => setEditingActivity(null)}
                   className="flex-1 py-4 text-gray-500 dark:text-gray-400 font-black uppercase tracking-widest text-[10px] hover:bg-gray-100 dark:hover:bg-gray-700 rounded-2xl transition-all"
@@ -3788,6 +3880,7 @@ const ActivitiesContent = ({ tabData = null }) => {
                     <span>Enregistrer</span>
                   )}
                 </button>
+                </div>
               </div>
             </div>
           </motion.div>

@@ -470,6 +470,25 @@ const CreateExerciseForm = ({ onSubmit, onCancel, onError, onSuccess }) => {
             </div>
           </div>
 
+          {/* No question yet: paper evaluation, marks entered directly after programming */}
+          {questions.length === 0 && (
+            <div className="rounded-xl px-5 py-3 mb-5 flex items-start gap-2 border border-amber-200 bg-amber-50 text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-200">
+              <FontAwesomeIcon
+                icon={faCircleInfo}
+                className="mt-0.5 flex-shrink-0"
+                style={{
+                  fontSize: 14,
+                }}
+              />
+              <span className="text-xs">
+                <strong>Sans question : évaluation sur papier, notes saisies directement.</strong>{" "}
+                Vous pouvez enregistrer l'exercice tel quel, le programmer pour vos classes, puis
+                renseigner la note et l'appréciation de chaque élève dans{" "}
+                <strong>Corrections › Saisie directe des notes</strong>.
+              </span>
+            </div>
+          )}
+
           {/* Tips */}
           <div
             className="rounded-xl px-5 py-4 mb-5"
@@ -503,6 +522,11 @@ const CreateExerciseForm = ({ onSubmit, onCancel, onError, onSuccess }) => {
               <li>
                 ③ L'exercice est créé en état <strong>Brouillon</strong> —
                 programmez-le ensuite pour le diffuser.
+              </li>
+              <li>
+                ④ Évaluation faite sur papier ? Créez l'exercice{" "}
+                <strong>sans question</strong> : vous saisirez les notes
+                directement après l'avoir programmé.
               </li>
             </ul>
           </div>

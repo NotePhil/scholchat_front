@@ -64,8 +64,10 @@ const handleError = (error, context = "") => {
     if (error.response.status === 401) {
       throw new Error("Non authentifié. Veuillez vous reconnecter.");
     } else if (error.response.status === 403) {
+      // Le serveur explique le refus (ex. profil élève/parent actif) : on garde son message.
       throw new Error(
-        "Accès refusé. Vous n'avez pas les permissions nécessaires."
+        error.response.data?.message ||
+          "Accès refusé. Vous n'avez pas les permissions nécessaires."
       );
     }
 
@@ -776,6 +778,54 @@ class ParticipationExerciseService {
       return response.data;
     } catch (error) {
       handleError(error, "getParticipationsByExercise");
+    }
+  }
+
+  /**
+   * Notation directe (évaluation faite sur papier, sans questions en ligne) : tous les élèves des classes de
+   * l'exercice programmé, avec leur note / appréciation si déjà saisies. `etatSoumission` null = pas encore
+   * noté et aucune copie en ligne.
+   */
+  async getGrilleNotationDirecte(exerciseProgrammerId) {
+    try {
+      if (!exerciseProgrammerId) {
+        throw new Error("L'ID de l'exercice programmé est requis");
+      }
+      const response = await this.api.get(
+        `/participations-exercises/exercise/${exerciseProgrammerId}/notation-directe`
+      );
+      return Array.isArray(response.data) ? response.data : [];
+    } catch (error) {
+      handleError(error, "getGrilleNotationDirecte");
+    }
+  }
+
+  /**
+   * Le professeur saisit (ou corrige) la note et l'appréciation d'un élève sans copie en ligne : la
+   * participation est créée / mise à jour à l'état CORRIGE et l'élève est notifié.
+   */
+  async noterDirectement({ utilisateurId, exerciseProgrammerId, note, appreciation }) {
+    try {
+      if (!utilisateurId || !exerciseProgrammerId) {
+        throw new Error(
+          "L'ID utilisateur et l'ID exercice programmé sont requis"
+        );
+      }
+      if (note === null || note === undefined || String(note).trim() === "") {
+        throw new Error("La note est obligatoire");
+      }
+      const response = await this.api.put(
+        "/participations-exercises/notation-directe",
+        {
+          utilisateurId,
+          exerciseProgrammerId,
+          note: String(note).trim(),
+          appreciation: appreciation ? String(appreciation).trim() : null,
+        }
+      );
+      return response.data;
+    } catch (error) {
+      handleError(error, "noterDirectement");
     }
   }
 
