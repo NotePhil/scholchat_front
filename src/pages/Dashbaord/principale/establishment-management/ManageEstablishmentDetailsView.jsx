@@ -23,39 +23,47 @@ import {
   Badge,
   message,
 } from "antd";
-import {
-  ArrowLeftOutlined,
-  EditOutlined,
-  DeleteOutlined,
-  SaveOutlined,
-  CloseOutlined,
-  BankOutlined,
-  EnvironmentOutlined,
-  GlobalOutlined,
-  MailOutlined,
-  PhoneOutlined,
-  SettingOutlined,
-  ExclamationCircleOutlined,
-  ReloadOutlined,
-  TeamOutlined,
-  BookOutlined,
-  CalendarOutlined,
-  InfoCircleOutlined,
-  EyeOutlined,
-  CheckOutlined,
-  StopOutlined,
-  UserOutlined,
-} from "@ant-design/icons";
 import EstablishmentService from "../../../../services/EstablishmentService";
+import gestionnaireService from "../../../../services/GestionnaireService";
 import { classService } from "../../../../services/ClassService";
 import { scholchatService } from "../../../../services/ScholchatService";
+import OffreInfoPanel from "../shared/OffreInfoPanel";
+import {
+  confirmClassAction,
+  getClassActionTexts,
+} from "../../../../utils/classActionConfirm";
 import UserViewModal from "../modals/UserViewModal";
-
+import ClassRejectModal from "../../../../components/common/ClassRejectModal";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import {
+  faArrowLeft,
+  faArrowsRotate,
+  faBuildingColumns,
+  faCheck,
+  faCircleExclamation,
+  faCircleInfo,
+  faCopy,
+  faEnvelope,
+  faEye,
+  faFloppyDisk,
+  faGear,
+  faGlobe,
+  faLocationDot,
+  faPause,
+  faPenToSquare,
+  faPlay,
+  faPhone,
+  faSchool,
+  faStop,
+  faTrash,
+  faUser,
+  faUserGroup,
+  faXmark,
+} from "@fortawesome/free-solid-svg-icons";
+import { classEtatLabel } from "../../../../services/ClassService";
 const { Title, Text } = Typography;
 const { TabPane } = Tabs;
 const { confirm } = Modal;
-
-
 const ManageEstablishmentDetailsView = ({
   establishmentId,
   onBack,
@@ -64,8 +72,10 @@ const ManageEstablishmentDetailsView = ({
   onSuccess,
   onUpdate,
   onDelete,
+  onEdit,
 }) => {
   const [establishment, setEstablishment] = useState(null);
+  const [gestionnaire, setGestionnaire] = useState(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -81,25 +91,64 @@ const ManageEstablishmentDetailsView = ({
   const [classesLoading, setClassesLoading] = useState(false);
   const [professorsLoading, setProfessorsLoading] = useState(false);
 
+  // User selection states
+  const [users, setUsers] = useState([]);
+  const [loadingUsers, setLoadingUsers] = useState(false);
+  const [showUserDropdown, setShowUserDropdown] = useState(false);
+  const [selectedGestionnaire, setSelectedGestionnaire] = useState(null);
+
   // Modal states
   const [selectedProfessor, setSelectedProfessor] = useState(null);
   const [isProfessorModalOpen, setIsProfessorModalOpen] = useState(false);
-
+  const [selectedClassView, setSelectedClassView] = useState(null);
+  const [isClassViewModalOpen, setIsClassViewModalOpen] = useState(false);
+  // Class being rejected (ClassRejectModal open) — null when closed.
+  const [classToReject, setClassToReject] = useState(null);
+  // Bumped after every action that changes the establishment's classes so the
+  // offer panel silently re-reads its "Classes x / max" counter.
+  const [offreRefreshKey, setOffreRefreshKey] = useState(0);
+  const bumpOffreRefresh = () => setOffreRefreshKey((k) => k + 1);
+  const [codeCopied, setCodeCopied] = useState(false);
+  const handleCopyCode = async () => {
+    const code = establishment?.codeUnique;
+    if (!code) return;
+    if (!navigator.clipboard?.writeText) {
+      message.error("La copie n'est pas disponible sur ce navigateur.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(code);
+      setCodeCopied(true);
+      setTimeout(() => setCodeCopied(false), 2000);
+    } catch (err) {
+      message.error("Impossible de copier le code.");
+    }
+  };
+  // Backend message first (e.g. QUOTA_CLASSES_ATTEINT), generic wording otherwise.
+  const backendErrorMessage = (error, fallback) => {
+    const msg = error?.response?.data?.message;
+    return typeof msg === "string" && msg.trim() ? msg : fallback;
+  };
   useEffect(() => {
     if (establishmentId) {
       fetchEstablishmentDetails();
+      fetchEstablishmentGestionnaire();
       fetchEstablishmentClasses();
       fetchEstablishmentProfessors();
+      fetchUsers();
     }
   }, [establishmentId]);
-
+  const detailsRidRef = React.useRef(0);
   const fetchEstablishmentDetails = async () => {
+    // Latest établissement wins when establishmentId changes quickly
+    const rid = ++detailsRidRef.current;
     try {
       setLoading(true);
       setError(null);
-      const data = await EstablishmentService.getEstablishmentById(
-        establishmentId
-      );
+      const data =
+        await EstablishmentService.getEstablishmentById(establishmentId);
+      if (rid !== detailsRidRef.current) return;
+      if (!data) throw new Error("not found");
       setEstablishment(data);
 
       // Set form values
@@ -109,18 +158,43 @@ const ManageEstablishmentDetailsView = ({
         pays: data.pays || "",
         email: data.email || "",
         telephone: data.telephone || "",
-        optionEnvoiMailVersClasse: data.optionEnvoiMailVersClasse || false,
+        optionEnvoiMailNewClasse: data.optionEnvoiMailNewClasse || false,
         optionTokenGeneral: data.optionTokenGeneral || false,
-        codeUnique: data.codeUnique || false,
       });
     } catch (error) {
+      if (rid !== detailsRidRef.current) return;
       console.error("Error fetching establishment details:", error);
-      setError("Erreur lors du chargement des détails de l'établissement");
+      setEstablishment(null);
+      setError(
+        "Cet établissement n'existe plus ou ne vous est plus accessible.",
+      );
     } finally {
-      setLoading(false);
+      if (rid === detailsRidRef.current) setLoading(false);
     }
   };
-
+  const fetchEstablishmentGestionnaire = async () => {
+    try {
+      const gestionnaireData =
+        await EstablishmentService.getEstablishmentGestionnaire(
+          establishmentId,
+        );
+      setGestionnaire(gestionnaireData);
+      setSelectedGestionnaire(gestionnaireData);
+    } catch (error) {
+      console.error("Error fetching establishment gestionnaire:", error);
+    }
+  };
+  const fetchUsers = async () => {
+    try {
+      setLoadingUsers(true);
+      const usersData = await gestionnaireService.getAllGestionnaires();
+      setUsers(usersData);
+    } catch (error) {
+      console.error("Error fetching gestionnaires:", error);
+    } finally {
+      setLoadingUsers(false);
+    }
+  };
   const fetchEstablishmentClasses = async () => {
     try {
       setClassesLoading(true);
@@ -128,7 +202,7 @@ const ManageEstablishmentDetailsView = ({
       const allClasses = await classService.obtenirToutesLesClasses();
       const establishmentClasses = allClasses.filter(
         (classe) =>
-          classe.etablissement && classe.etablissement.id === establishmentId
+          classe.etablissement && classe.etablissement.id === establishmentId,
       );
       setClasses(establishmentClasses);
     } catch (error) {
@@ -138,7 +212,6 @@ const ManageEstablishmentDetailsView = ({
       setClassesLoading(false);
     }
   };
-
   const fetchEstablishmentProfessors = async () => {
     try {
       setProfessorsLoading(true);
@@ -146,13 +219,12 @@ const ManageEstablishmentDetailsView = ({
       const allClasses = await classService.obtenirToutesLesClasses();
       const establishmentClasses = allClasses.filter(
         (classe) =>
-          classe.etablissement && classe.etablissement.id === establishmentId
+          classe.etablissement && classe.etablissement.id === establishmentId,
       );
 
       // Get unique professors who moderate classes in this establishment
       const professorIds = new Set();
       const professorsList = [];
-
       establishmentClasses.forEach((classe) => {
         if (
           classe.moderator &&
@@ -163,12 +235,11 @@ const ManageEstablishmentDetailsView = ({
           professorsList.push({
             ...classe.moderator,
             moderatedClassesInEstablishment: establishmentClasses.filter(
-              (c) => c.moderator && c.moderator.id === classe.moderator.id
+              (c) => c.moderator && c.moderator.id === classe.moderator.id,
             ).length,
           });
         }
       });
-
       setProfessors(professorsList);
     } catch (error) {
       console.error("Error fetching establishment professors:", error);
@@ -177,28 +248,34 @@ const ManageEstablishmentDetailsView = ({
       setProfessorsLoading(false);
     }
   };
-
   const handleRefresh = async () => {
     setRefreshing(true);
     await Promise.all([
       fetchEstablishmentDetails(),
+      fetchEstablishmentGestionnaire(),
       fetchEstablishmentClasses(),
       fetchEstablishmentProfessors(),
     ]);
+    bumpOffreRefresh();
     setRefreshing(false);
     setSuccessMessage("Données actualisées avec succès");
     setTimeout(() => setSuccessMessage(null), 3000);
   };
-
   const handleEdit = () => {
-    setEditing(true);
-    setError(null);
-    setSuccessMessage(null);
+    if (onEdit) {
+      onEdit(establishment);
+    } else {
+      setEditing(true);
+      setError(null);
+      setSuccessMessage(null);
+      setSelectedGestionnaire(gestionnaire);
+    }
   };
-
   const handleCancelEdit = () => {
     setEditing(false);
     setError(null);
+    setShowUserDropdown(false);
+    setSelectedGestionnaire(gestionnaire);
     // Reset form to original values
     form.setFieldsValue({
       nom: establishment.nom || "",
@@ -206,20 +283,20 @@ const ManageEstablishmentDetailsView = ({
       pays: establishment.pays || "",
       email: establishment.email || "",
       telephone: establishment.telephone || "",
-      optionEnvoiMailVersClasse:
-        establishment.optionEnvoiMailVersClasse || false,
+      optionEnvoiMailNewClasse: establishment.optionEnvoiMailNewClasse || false,
       optionTokenGeneral: establishment.optionTokenGeneral || false,
-      codeUnique: establishment.codeUnique || false,
     });
   };
-
   const handleSave = async () => {
     try {
       setSaving(true);
       setActionLoading("save");
       setError(null);
-
       const values = await form.validateFields();
+      if (!selectedGestionnaire) {
+        setError("Un gestionnaire est requis");
+        return;
+      }
 
       // Validate data
       const validation = EstablishmentService.validateEstablishment(values);
@@ -227,9 +304,19 @@ const ManageEstablishmentDetailsView = ({
         setError(validation.errors.join(", "));
         return;
       }
-
-      await onUpdate(establishmentId, values);
-      setEstablishment({ ...establishment, ...values });
+      const updateData = {
+        ...values,
+        gestionnaire: {
+          type: selectedGestionnaire.type,
+          id: selectedGestionnaire.id,
+        },
+      };
+      await onUpdate(establishmentId, updateData);
+      setEstablishment({
+        ...establishment,
+        ...values,
+      });
+      setGestionnaire(selectedGestionnaire);
       setEditing(false);
       setSuccessMessage("Établissement mis à jour avec succès");
       setTimeout(() => setSuccessMessage(null), 3000);
@@ -241,11 +328,10 @@ const ManageEstablishmentDetailsView = ({
       setActionLoading(null);
     }
   };
-
   const handleDelete = () => {
     confirm({
       title: "Supprimer l'établissement",
-      icon: <ExclamationCircleOutlined />,
+      icon: <FontAwesomeIcon icon={faCircleExclamation} />,
       content: `Êtes-vous sûr de vouloir supprimer l'établissement "${establishment?.nom}" ? Cette action est irréversible.`,
       okText: "Supprimer",
       okType: "danger",
@@ -265,51 +351,89 @@ const ManageEstablishmentDetailsView = ({
     });
   };
 
-  // Class actions
-  const handleApproveClass = async (classId) => {
+  // Class actions — each one asks for confirmation first (shared wording
+  // with mobile, see utils/classActionConfirm).
+  const handleApproveClass = (cls) => {
+    const texts = getClassActionTexts("approve", cls.nom);
+    confirmClassAction({
+      action: "approve",
+      className: cls.nom,
+      onConfirm: async () => {
+        try {
+          setActionLoading(`approve-${cls.id}`);
+          await classService.approuverClasse(cls.id);
+          message.success(texts.success);
+          fetchEstablishmentClasses();
+          bumpOffreRefresh();
+        } catch (error) {
+          console.error("Error approving class:", error);
+          message.error(backendErrorMessage(error, texts.error));
+        } finally {
+          setActionLoading(null);
+        }
+      },
+    });
+  };
+  // Activate / deactivate a class (same action as the mobile app). Activation is refused by the
+  // server when the offer's class quota is reached: its message is shown.
+  const handleToggleClassState = async (cls) => {
+    const newEtat = cls.etat === "ACTIF" ? "INACTIF" : "ACTIF";
     try {
-      setActionLoading(`approve-${classId}`);
-      await classService.approuverClasse(classId);
-      message.success("Classe approuvée avec succès");
+      setActionLoading(`toggle-${cls.id}`);
+      await classService.modifierClasse(cls.id, { etat: newEtat });
+      message.success(
+        newEtat === "ACTIF" ? "Classe activée." : "Classe désactivée.",
+      );
       fetchEstablishmentClasses();
+      bumpOffreRefresh();
     } catch (error) {
-      console.error("Error approving class:", error);
-      message.error("Erreur lors de l'approbation de la classe");
+      console.error("Error toggling class state:", error);
+      message.error(
+        backendErrorMessage(error, "Échec de la mise à jour de la classe."),
+      );
     } finally {
       setActionLoading(null);
     }
   };
-
-  const handleRejectClass = async (classId) => {
+  // Rejet d'une classe en attente : le motif (libellé, ou « Autre : commentaire ») est choisi dans
+  // ClassRejectModal puis envoyé au serveur, qui le reprend dans la notification du professeur.
+  const handleRejectClass = (cls) => {
+    setClassToReject(cls);
+  };
+  const confirmRejectClass = async (motif) => {
+    const cls = classToReject;
+    if (!cls) return;
+    const texts = getClassActionTexts("reject", cls.nom);
     try {
-      setActionLoading(`reject-${classId}`);
-      await classService.rejeterClasse(classId, "Rejetée par l'établissement");
-      message.success("Classe rejetée avec succès");
-      fetchEstablishmentClasses();
+      setActionLoading(`reject-${cls.id}`);
+      await classService.rejeterClasse(cls.id, motif);
     } catch (error) {
       console.error("Error rejecting class:", error);
-      message.error("Erreur lors du rejet de la classe");
+      // Rethrown: the modal stays open and shows the message inline.
+      throw new Error(backendErrorMessage(error, texts.error));
     } finally {
       setActionLoading(null);
     }
+    setClassToReject(null);
+    message.success(texts.success);
+    fetchEstablishmentClasses();
+    bumpOffreRefresh();
   };
-
-  const handleDeleteClass = async (classId) => {
-    confirm({
-      title: "Supprimer la classe",
-      content: "Êtes-vous sûr de vouloir supprimer cette classe ?",
-      okText: "Supprimer",
-      okType: "danger",
-      cancelText: "Annuler",
-      onOk: async () => {
+  const handleDeleteClass = (cls) => {
+    const texts = getClassActionTexts("delete", cls.nom);
+    confirmClassAction({
+      action: "delete",
+      className: cls.nom,
+      onConfirm: async () => {
         try {
-          setActionLoading(`delete-${classId}`);
-          await classService.supprimerClasse(classId);
-          message.success("Classe supprimée avec succès");
+          setActionLoading(`delete-${cls.id}`);
+          await classService.supprimerClasse(cls.id);
+          message.success(texts.success);
           fetchEstablishmentClasses();
+          bumpOffreRefresh();
         } catch (error) {
           console.error("Error deleting class:", error);
-          message.error("Erreur lors de la suppression de la classe");
+          message.error(backendErrorMessage(error, texts.error));
         } finally {
           setActionLoading(null);
         }
@@ -317,13 +441,28 @@ const ManageEstablishmentDetailsView = ({
     });
   };
 
+  // Class actions
+  const handleViewClass = async (classId) => {
+    try {
+      const classData = await classService.obtenirClasseParId(classId);
+      setSelectedClassView(classData);
+      setIsClassViewModalOpen(true);
+    } catch (error) {
+      console.error("Error fetching class details:", error);
+      message.error("Erreur lors du chargement des détails de la classe");
+    }
+  };
+  const handleCloseClassViewModal = () => {
+    setIsClassViewModalOpen(false);
+    setSelectedClassView(null);
+  };
+
   // Professor actions
   const handleViewProfessor = async (professorId) => {
     try {
       // Fetch the complete professor data
-      const professorData = await scholchatService.getProfessorById(
-        professorId
-      );
+      const professorData =
+        await scholchatService.getProfessorById(professorId);
       setSelectedProfessor(professorData);
       setIsProfessorModalOpen(true);
     } catch (error) {
@@ -331,18 +470,15 @@ const ManageEstablishmentDetailsView = ({
       message.error("Erreur lors du chargement des détails du professeur");
     }
   };
-
   const handleCloseProfessorModal = () => {
     setIsProfessorModalOpen(false);
     setSelectedProfessor(null);
   };
-
   const handleProfessorModalSuccess = () => {
     // Refresh the professors list after successful action
     fetchEstablishmentProfessors();
     handleCloseProfessorModal();
   };
-
   const handleDeleteProfessor = async (professorId) => {
     confirm({
       title: "Supprimer le professeur",
@@ -365,7 +501,6 @@ const ManageEstablishmentDetailsView = ({
       },
     });
   };
-
   const getStatusTag = (establishment) => {
     // Assuming we determine status based on data completeness
     const hasRequiredInfo =
@@ -376,7 +511,6 @@ const ManageEstablishmentDetailsView = ({
       </Tag>
     );
   };
-
   const getClassStatusTag = (status) => {
     switch (status) {
       case "ACTIF":
@@ -386,10 +520,9 @@ const ManageEstablishmentDetailsView = ({
       case "INACTIF":
         return <Tag color="red">Inactif</Tag>;
       default:
-        return <Tag color="default">{status}</Tag>;
+        return <Tag color="default">{classEtatLabel(status)}</Tag>;
     }
   };
-
   const getProfessorStatusTag = (status) => {
     switch (status) {
       case "ACTIVE":
@@ -409,7 +542,25 @@ const ManageEstablishmentDetailsView = ({
       title: "Nom",
       dataIndex: "nom",
       key: "nom",
-      render: (text) => <Text strong>{text}</Text>,
+      render: (text, record) => (
+        <div>
+          <Text strong>{text}</Text>
+          {record.codeEtablissementUtilise != null && (
+            <div>
+              <Text
+                type="secondary"
+                style={{
+                  fontSize: 12,
+                }}
+              >
+                {record.codeEtablissementUtilise
+                  ? `Créée avec le code établissement ${record.codeEtablissementUtilise}`
+                  : "Créée sans code établissement"}
+              </Text>
+            </div>
+          )}
+        </div>
+      ),
     },
     {
       title: "Niveau",
@@ -443,8 +594,8 @@ const ManageEstablishmentDetailsView = ({
             <Button
               type="text"
               size="small"
-              icon={<EyeOutlined />}
-              onClick={() => message.info(`Voir classe ${record.nom}`)}
+              icon={<FontAwesomeIcon icon={faEye} />}
+              onClick={() => handleViewClass(record.id)}
             />
           </Tooltip>
           {record.etat === "EN_ATTENTE_APPROBATION" && (
@@ -453,40 +604,60 @@ const ManageEstablishmentDetailsView = ({
                 <Button
                   type="text"
                   size="small"
-                  icon={<CheckOutlined />}
+                  icon={<FontAwesomeIcon icon={faCheck} />}
                   loading={actionLoading === `approve-${record.id}`}
-                  onClick={() => handleApproveClass(record.id)}
-                  style={{ color: "#52c41a" }}
+                  disabled={!!actionLoading}
+                  onClick={() => handleApproveClass(record)}
+                  style={{
+                    color: "#52c41a",
+                  }}
                 />
               </Tooltip>
               <Tooltip title="Rejeter">
                 <Button
                   type="text"
                   size="small"
-                  icon={<StopOutlined />}
+                  icon={<FontAwesomeIcon icon={faStop} />}
                   loading={actionLoading === `reject-${record.id}`}
-                  onClick={() => handleRejectClass(record.id)}
-                  style={{ color: "#ff4d4f" }}
+                  disabled={!!actionLoading}
+                  onClick={() => handleRejectClass(record)}
+                  style={{
+                    color: "#ff4d4f",
+                  }}
                 />
               </Tooltip>
             </>
           )}
-          <Tooltip title="Supprimer">
-            <Popconfirm
-              title="Supprimer la classe"
-              description="Êtes-vous sûr de vouloir supprimer cette classe ?"
-              onConfirm={() => handleDeleteClass(record.id)}
-              okText="Oui"
-              cancelText="Non"
-            >
+          {record.etat !== "EN_ATTENTE_APPROBATION" && (
+            <Tooltip title={record.etat === "ACTIF" ? "Désactiver" : "Activer"}>
               <Button
                 type="text"
                 size="small"
-                icon={<DeleteOutlined />}
-                loading={actionLoading === `delete-${record.id}`}
-                danger
+                aria-label={record.etat === "ACTIF" ? "Désactiver" : "Activer"}
+                icon={
+                  <FontAwesomeIcon
+                    icon={record.etat === "ACTIF" ? faPause : faPlay}
+                  />
+                }
+                loading={actionLoading === `toggle-${record.id}`}
+                disabled={!!actionLoading}
+                onClick={() => handleToggleClassState(record)}
+                style={{
+                  color: record.etat === "ACTIF" ? "#d97706" : "#52c41a",
+                }}
               />
-            </Popconfirm>
+            </Tooltip>
+          )}
+          <Tooltip title="Supprimer">
+            <Button
+              type="text"
+              size="small"
+              icon={<FontAwesomeIcon icon={faTrash} />}
+              loading={actionLoading === `delete-${record.id}`}
+              disabled={!!actionLoading}
+              onClick={() => handleDeleteClass(record)}
+              danger
+            />
           </Tooltip>
         </Space>
       ),
@@ -504,7 +675,12 @@ const ManageEstablishmentDetailsView = ({
             {record.nom} {record.prenom}
           </Text>
           <br />
-          <Text type="secondary" style={{ fontSize: "12px" }}>
+          <Text
+            type="secondary"
+            style={{
+              fontSize: "12px",
+            }}
+          >
             {record.email}
           </Text>
         </div>
@@ -520,7 +696,13 @@ const ManageEstablishmentDetailsView = ({
       dataIndex: "moderatedClassesInEstablishment",
       key: "moderatedClasses",
       render: (count) => (
-        <Badge count={count} showZero style={{ backgroundColor: "#1890ff" }} />
+        <Badge
+          count={count}
+          showZero
+          style={{
+            backgroundColor: "#1890ff",
+          }}
+        />
       ),
     },
     {
@@ -538,7 +720,7 @@ const ManageEstablishmentDetailsView = ({
             <Button
               type="text"
               size="small"
-              icon={<EyeOutlined />}
+              icon={<FontAwesomeIcon icon={faEye} />}
               onClick={() => handleViewProfessor(record.id)}
             />
           </Tooltip>
@@ -553,7 +735,7 @@ const ManageEstablishmentDetailsView = ({
               <Button
                 type="text"
                 size="small"
-                icon={<DeleteOutlined />}
+                icon={<FontAwesomeIcon icon={faTrash} />}
                 loading={actionLoading === `delete-prof-${record.id}`}
                 danger
               />
@@ -563,7 +745,6 @@ const ManageEstablishmentDetailsView = ({
       ),
     },
   ];
-
   if (loading) {
     return (
       <div className="flex justify-center items-center min-h-96">
@@ -574,7 +755,6 @@ const ManageEstablishmentDetailsView = ({
       </div>
     );
   }
-
   if (!establishment) {
     return (
       <div className="p-6">
@@ -597,14 +777,17 @@ const ManageEstablishmentDetailsView = ({
       </div>
     );
   }
-
   return (
     <div className="p-6 max-w-7xl mx-auto">
       {/* Header - Made Responsive */}
       <div className="mb-6">
         <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-4">
           <div className="flex items-center gap-3">
-            <Button icon={<ArrowLeftOutlined />} onClick={onBack} type="text" />
+            <Button
+              icon={<FontAwesomeIcon icon={faArrowLeft} />}
+              onClick={onBack}
+              type="text"
+            />
             <div>
               <h2 className="text-2xl font-bold m-0">
                 Gestion de l'établissement
@@ -615,7 +798,7 @@ const ManageEstablishmentDetailsView = ({
 
           <div className="flex flex-wrap gap-2">
             <Button
-              icon={<ReloadOutlined />}
+              icon={<FontAwesomeIcon icon={faArrowsRotate} />}
               onClick={handleRefresh}
               loading={refreshing}
               type="default"
@@ -626,7 +809,7 @@ const ManageEstablishmentDetailsView = ({
             {editing ? (
               <>
                 <Button
-                  icon={<CloseOutlined />}
+                  icon={<FontAwesomeIcon icon={faXmark} />}
                   onClick={handleCancelEdit}
                   disabled={saving}
                 >
@@ -634,7 +817,7 @@ const ManageEstablishmentDetailsView = ({
                 </Button>
                 <Button
                   type="primary"
-                  icon={<SaveOutlined />}
+                  icon={<FontAwesomeIcon icon={faFloppyDisk} />}
                   onClick={handleSave}
                   loading={saving}
                 >
@@ -644,28 +827,33 @@ const ManageEstablishmentDetailsView = ({
             ) : (
               <>
                 <Button
-                  icon={<EditOutlined />}
+                  icon={<FontAwesomeIcon icon={faPenToSquare} />}
                   onClick={handleEdit}
                   type="primary"
                 >
                   Modifier
                 </Button>
+                {/* Admin only: onDelete is omitted for the gestionnaire. */}
+                {onDelete && (
                 <Popconfirm
                   title="Êtes-vous sûr de vouloir supprimer cet établissement ?"
                   description="Cette action est irréversible."
                   onConfirm={handleDelete}
                   okText="Oui"
                   cancelText="Non"
-                  okButtonProps={{ danger: true }}
+                  okButtonProps={{
+                    danger: true,
+                  }}
                 >
                   <Button
                     danger
-                    icon={<DeleteOutlined />}
+                    icon={<FontAwesomeIcon icon={faTrash} />}
                     loading={actionLoading === "delete"}
                   >
                     Supprimer
                   </Button>
                 </Popconfirm>
+                )}
               </>
             )}
           </div>
@@ -699,30 +887,59 @@ const ManageEstablishmentDetailsView = ({
       <Card title="Informations de l'établissement" className="mb-6">
         <Row gutter={[24, 16]}>
           <Col xs={24} md={12}>
-            <Descriptions column={1} size="small">
+            <Descriptions
+              column={1}
+              size="small"
+              labelStyle={{
+                color: "#1a1a1a",
+                fontWeight: "700",
+              }}
+            >
               <Descriptions.Item label="Nom">
                 {establishment.nom || "N/A"}
               </Descriptions.Item>
               <Descriptions.Item label="Localisation">
                 <Space>
-                  <EnvironmentOutlined style={{ color: "#52c41a" }} />
+                  <FontAwesomeIcon
+                    icon={faLocationDot}
+                    style={{
+                      color: "#52c41a",
+                    }}
+                  />
                   <Text>{establishment.localisation || "N/A"}</Text>
                 </Space>
               </Descriptions.Item>
               <Descriptions.Item label="Pays">
                 <Space>
-                  <GlobalOutlined style={{ color: "#1890ff" }} />
+                  <FontAwesomeIcon
+                    icon={faGlobe}
+                    style={{
+                      color: "#1890ff",
+                    }}
+                  />
                   <Text>{establishment.pays || "N/A"}</Text>
                 </Space>
               </Descriptions.Item>
             </Descriptions>
           </Col>
           <Col xs={24} md={12}>
-            <Descriptions column={1} size="small">
+            <Descriptions
+              column={1}
+              size="small"
+              labelStyle={{
+                color: "#1a1a1a",
+                fontWeight: "700",
+              }}
+            >
               <Descriptions.Item label="Email">
                 {establishment.email ? (
                   <Space>
-                    <MailOutlined style={{ color: "#faad14" }} />
+                    <FontAwesomeIcon
+                      icon={faEnvelope}
+                      style={{
+                        color: "#faad14",
+                      }}
+                    />
                     <Text copyable>{establishment.email}</Text>
                   </Space>
                 ) : (
@@ -732,24 +949,214 @@ const ManageEstablishmentDetailsView = ({
               <Descriptions.Item label="Téléphone">
                 {establishment.telephone ? (
                   <Space>
-                    <PhoneOutlined style={{ color: "#13c2c2" }} />
+                    <FontAwesomeIcon
+                      icon={faPhone}
+                      style={{
+                        color: "#13c2c2",
+                      }}
+                    />
                     <Text copyable>{establishment.telephone}</Text>
                   </Space>
                 ) : (
                   <Text type="secondary">N/A</Text>
                 )}
               </Descriptions.Item>
+              {establishment.codeUnique && (
+                <Descriptions.Item label="Code Unique">
+                  <div className="flex items-center gap-2">
+                    <div className="px-3 py-1 bg-gradient-to-r from-purple-100 to-purple-200 border border-purple-300 rounded-lg">
+                      <Text
+                        strong
+                        style={{
+                          color: "#7c3aed",
+                          fontSize: "16px",
+                        }}
+                      >
+                        {establishment.codeUnique}
+                      </Text>
+                    </div>
+                    <Button
+                      size="small"
+                      icon={
+                        <FontAwesomeIcon icon={codeCopied ? faCheck : faCopy} />
+                      }
+                      onClick={handleCopyCode}
+                    >
+                      {codeCopied ? "Copié" : "Copier"}
+                    </Button>
+                  </div>
+                </Descriptions.Item>
+              )}
               <Descriptions.Item label="Statut">
                 {getStatusTag(establishment)}
               </Descriptions.Item>
             </Descriptions>
           </Col>
         </Row>
+
+        {/* Gestionnaire Information */}
+        {gestionnaire && (
+          <>
+            <Divider orientation="left">
+              <Space>
+                <FontAwesomeIcon
+                  icon={faUser}
+                  style={{
+                    color: "#1890ff",
+                  }}
+                />
+                <Text strong>Gestionnaire</Text>
+              </Space>
+            </Divider>
+            <Row gutter={[24, 16]}>
+              <Col xs={24} md={12}>
+                <Descriptions
+                  column={1}
+                  size="small"
+                  labelStyle={{
+                    color: "#1a1a1a",
+                    fontWeight: "700",
+                  }}
+                >
+                  <Descriptions.Item label="Nom">
+                    <Text strong>
+                      {gestionnaire.nom} {gestionnaire.prenom}
+                    </Text>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Type">
+                    <Tag color="blue">{gestionnaire.type}</Tag>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Email">
+                    <Space>
+                      <FontAwesomeIcon
+                        icon={faEnvelope}
+                        style={{
+                          color: "#faad14",
+                        }}
+                      />
+                      <Text copyable>{gestionnaire.email}</Text>
+                    </Space>
+                  </Descriptions.Item>
+                </Descriptions>
+              </Col>
+              <Col xs={24} md={12}>
+                <Descriptions
+                  column={1}
+                  size="small"
+                  labelStyle={{
+                    color: "#1a1a1a",
+                    fontWeight: "700",
+                  }}
+                >
+                  <Descriptions.Item label="Téléphone">
+                    {gestionnaire.telephone ? (
+                      <Space>
+                        <FontAwesomeIcon
+                          icon={faPhone}
+                          style={{
+                            color: "#13c2c2",
+                          }}
+                        />
+                        <Text copyable>{gestionnaire.telephone}</Text>
+                      </Space>
+                    ) : (
+                      <Text type="secondary">N/A</Text>
+                    )}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Statut">
+                    <Tag
+                      color={
+                        gestionnaire.etat === "ACTIVE" ? "green" : "orange"
+                      }
+                    >
+                      {gestionnaire.etat}
+                    </Tag>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Adresse">
+                    {gestionnaire.adresse || <Text type="secondary">N/A</Text>}
+                  </Descriptions.Item>
+                </Descriptions>
+              </Col>
+            </Row>
+          </>
+        )}
       </Card>
 
-      {/* Configuration Options */}
+      {/* Options de configuration — lecture seule, visibles sans passer par « Modifier » */}
+      {!editing && (
+        <Card
+          title={
+            <Space>
+              <FontAwesomeIcon icon={faGear} style={{ color: "#1890ff" }} />
+              <span>Options de configuration</span>
+            </Space>
+          }
+          className="mb-6"
+        >
+          <Row gutter={[16, 16]}>
+            {[
+              {
+                key: "validation",
+                icon: faEnvelope,
+                label: "Validation nouvelle classe",
+                active: establishment.optionEnvoiMailNewClasse === true,
+                hint: establishment.optionEnvoiMailNewClasse
+                  ? "Chaque nouvelle classe doit être validée par l'établissement avant d'être active."
+                  : "Les nouvelles classes sont actives dès leur création, sans validation.",
+              },
+              {
+                key: "code",
+                icon: faBuildingColumns,
+                label: "Code unique",
+                active: establishment.optionTokenGeneral === true,
+                hint: establishment.optionTokenGeneral
+                  ? "Le code unique de l'établissement est exigé pour y créer une classe."
+                  : "Aucun code unique n'est exigé pour créer une classe dans l'établissement.",
+              },
+            ].map((option) => (
+              <Col xs={24} md={12} key={option.key}>
+                <div className="h-full p-4 bg-gray-50 border border-gray-200 rounded-lg">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <FontAwesomeIcon
+                        icon={option.icon}
+                        className="text-gray-500 flex-shrink-0"
+                      />
+                      <span className="font-semibold text-gray-800">
+                        {option.label}
+                      </span>
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold flex-shrink-0 ${
+                        option.active
+                          ? "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300"
+                          : "bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+                      }`}
+                    >
+                      <FontAwesomeIcon icon={option.active ? faCheck : faXmark} />
+                      {option.active ? "Activée" : "Désactivée"}
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-500 mt-2 mb-0">{option.hint}</p>
+                </div>
+              </Col>
+            ))}
+          </Row>
+        </Card>
+      )}
+
+      {/* Offre / Forfait */}
+      <div className="mb-6">
+        <OffreInfoPanel
+          type="ETABLISSEMENT"
+          entityId={establishmentId}
+          isDark={false}
+          refreshKey={offreRefreshKey}
+        />
+      </div>
+
+      {/* Edit Form */}
       {editing ? (
-        /* Edit Form */
         <Card title="Modifier les informations" className="mb-6">
           <Form form={form} layout="vertical" onFinish={handleSave}>
             <Row gutter={[24, 24]}>
@@ -757,7 +1164,7 @@ const ManageEstablishmentDetailsView = ({
                 <Card
                   title={
                     <Space>
-                      <BankOutlined />
+                      <FontAwesomeIcon icon={faBuildingColumns} />
                       <span>Informations Générales</span>
                     </Space>
                   }
@@ -767,7 +1174,10 @@ const ManageEstablishmentDetailsView = ({
                     name="nom"
                     label="Nom de l'établissement"
                     rules={[
-                      { required: true, message: "Le nom est requis" },
+                      {
+                        required: true,
+                        message: "Le nom est requis",
+                      },
                       {
                         min: 2,
                         message: "Le nom doit contenir au moins 2 caractères",
@@ -775,7 +1185,7 @@ const ManageEstablishmentDetailsView = ({
                     ]}
                   >
                     <Input
-                      prefix={<BankOutlined />}
+                      prefix={<FontAwesomeIcon icon={faBuildingColumns} />}
                       placeholder="Nom de l'établissement"
                     />
                   </Form.Item>
@@ -791,7 +1201,7 @@ const ManageEstablishmentDetailsView = ({
                     ]}
                   >
                     <Input
-                      prefix={<EnvironmentOutlined />}
+                      prefix={<FontAwesomeIcon icon={faLocationDot} />}
                       placeholder="Adresse ou localisation"
                     />
                   </Form.Item>
@@ -799,9 +1209,17 @@ const ManageEstablishmentDetailsView = ({
                   <Form.Item
                     name="pays"
                     label="Pays"
-                    rules={[{ required: true, message: "Le pays est requis" }]}
+                    rules={[
+                      {
+                        required: true,
+                        message: "Le pays est requis",
+                      },
+                    ]}
                   >
-                    <Input prefix={<GlobalOutlined />} placeholder="Pays" />
+                    <Input
+                      prefix={<FontAwesomeIcon icon={faGlobe} />}
+                      placeholder="Pays"
+                    />
                   </Form.Item>
                 </Card>
               </Col>
@@ -810,7 +1228,7 @@ const ManageEstablishmentDetailsView = ({
                 <Card
                   title={
                     <Space>
-                      <MailOutlined />
+                      <FontAwesomeIcon icon={faEnvelope} />
                       <span>Contact & Options</span>
                     </Space>
                   }
@@ -820,31 +1238,34 @@ const ManageEstablishmentDetailsView = ({
                     name="email"
                     label="Email"
                     rules={[
-                      { type: "email", message: "Format email invalide" },
+                      {
+                        type: "email",
+                        message: "Format email invalide",
+                      },
                     ]}
                   >
                     <Input
-                      prefix={<MailOutlined />}
+                      prefix={<FontAwesomeIcon icon={faEnvelope} />}
                       placeholder="contact@etablissement.com"
                     />
                   </Form.Item>
 
                   <Form.Item name="telephone" label="Téléphone">
                     <Input
-                      prefix={<PhoneOutlined />}
+                      prefix={<FontAwesomeIcon icon={faPhone} />}
                       placeholder="+33 1 23 45 67 89"
                     />
                   </Form.Item>
 
                   <Divider orientation="left">
                     <Space>
-                      <SettingOutlined />
+                      <FontAwesomeIcon icon={faGear} />
                       <span>Options</span>
                     </Space>
                   </Divider>
 
                   <Form.Item
-                    name="optionEnvoiMailVersClasse"
+                    name="optionEnvoiMailNewClasse"
                     valuePropName="checked"
                   >
                     <div
@@ -854,25 +1275,12 @@ const ManageEstablishmentDetailsView = ({
                         alignItems: "center",
                       }}
                     >
-                      <span>Envoi d'email vers les classes</span>
+                      <span>Validation nouvelle classe</span>
                       <Switch />
                     </div>
                   </Form.Item>
 
                   <Form.Item name="optionTokenGeneral" valuePropName="checked">
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                      }}
-                    >
-                      <span>Token général</span>
-                      <Switch />
-                    </div>
-                  </Form.Item>
-
-                  <Form.Item name="codeUnique" valuePropName="checked">
                     <div
                       style={{
                         display: "flex",
@@ -887,49 +1295,141 @@ const ManageEstablishmentDetailsView = ({
                 </Card>
               </Col>
             </Row>
+
+            {/* Gestionnaire Selection */}
+            <Row
+              gutter={[24, 24]}
+              style={{
+                marginTop: 24,
+              }}
+            >
+              <Col xs={24}>
+                <Card
+                  title={
+                    <Space>
+                      <FontAwesomeIcon icon={faUser} />
+                      <span>Gestionnaire</span>
+                    </Space>
+                  }
+                  size="small"
+                >
+                  <div
+                    style={{
+                      position: "relative",
+                    }}
+                  >
+                    <Button
+                      onClick={() => setShowUserDropdown(!showUserDropdown)}
+                      style={{
+                        width: "100%",
+                        textAlign: "left",
+                        height: "40px",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                      }}
+                    >
+                      <span>
+                        {selectedGestionnaire
+                          ? `${selectedGestionnaire.nom} ${selectedGestionnaire.prenom} (${selectedGestionnaire.email}) - ${selectedGestionnaire.type}`
+                          : "Sélectionner un gestionnaire"}
+                      </span>
+                      <span>▼</span>
+                    </Button>
+
+                    {showUserDropdown && (
+                      <div
+                        style={{
+                          position: "absolute",
+                          top: "100%",
+                          left: 0,
+                          right: 0,
+                          zIndex: 1000,
+                          backgroundColor: "white",
+                          border: "1px solid #d9d9d9",
+                          borderRadius: "6px",
+                          boxShadow: "0 2px 8px rgba(0,0,0,0.15)",
+                          maxHeight: "200px",
+                          overflowY: "auto",
+                        }}
+                      >
+                        {loadingUsers ? (
+                          <div
+                            style={{
+                              padding: "16px",
+                              textAlign: "center",
+                            }}
+                          >
+                            Chargement des utilisateurs...
+                          </div>
+                        ) : users.length === 0 ? (
+                          <div
+                            style={{
+                              padding: "16px",
+                              textAlign: "center",
+                            }}
+                          >
+                            Aucun utilisateur disponible
+                          </div>
+                        ) : (
+                          users.map((user) => (
+                            <div
+                              key={user.id}
+                              onClick={() => {
+                                setSelectedGestionnaire(user);
+                                setShowUserDropdown(false);
+                              }}
+                              style={{
+                                padding: "12px 16px",
+                                cursor: "pointer",
+                                borderBottom: "1px solid #f0f0f0",
+                                ":hover": {
+                                  backgroundColor: "#f5f5f5",
+                                },
+                              }}
+                              onMouseEnter={(e) =>
+                                (e.target.style.backgroundColor = "#f5f5f5")
+                              }
+                              onMouseLeave={(e) =>
+                                (e.target.style.backgroundColor = "white")
+                              }
+                            >
+                              <div
+                                style={{
+                                  fontWeight: "500",
+                                }}
+                              >
+                                {user.nom} {user.prenom}
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: "12px",
+                                  color: "#666",
+                                }}
+                              >
+                                {user.email}
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: "11px",
+                                  color: "#1890ff",
+                                  fontWeight: "500",
+                                }}
+                              >
+                                {user.type || "Type non défini"}
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </Card>
+              </Col>
+            </Row>
           </Form>
         </Card>
-      ) : (
-        /* Configuration Options Card */
-        <Card title="Options de Configuration" className="mb-6">
-          <Row gutter={[24, 16]}>
-            <Col xs={24} md={8}>
-              <div className="flex justify-between items-center p-3 bg-gray-50 rounded">
-                <Text>Envoi d'email vers les classes</Text>
-                <Tag
-                  color={
-                    establishment.optionEnvoiMailVersClasse
-                      ? "green"
-                      : "default"
-                  }
-                >
-                  {establishment.optionEnvoiMailVersClasse
-                    ? "Activé"
-                    : "Désactivé"}
-                </Tag>
-              </div>
-            </Col>
-            <Col xs={24} md={8}>
-              <div className="flex justify-between items-center p-3 bg-gray-50 rounded">
-                <Text>Token général</Text>
-                <Tag
-                  color={establishment.optionTokenGeneral ? "blue" : "default"}
-                >
-                  {establishment.optionTokenGeneral ? "Activé" : "Désactivé"}
-                </Tag>
-              </div>
-            </Col>
-            <Col xs={24} md={8}>
-              <div className="flex justify-between items-center p-3 bg-gray-50 rounded">
-                <Text>Code unique</Text>
-                <Tag color={establishment.codeUnique ? "purple" : "default"}>
-                  {establishment.codeUnique ? "Activé" : "Désactivé"}
-                </Tag>
-              </div>
-            </Col>
-          </Row>
-        </Card>
-      )}
+      ) : null}
 
       {/* Data Tabs */}
       {!editing && (
@@ -938,7 +1438,7 @@ const ManageEstablishmentDetailsView = ({
             <TabPane
               tab={
                 <span>
-                  <TeamOutlined />
+                  <FontAwesomeIcon icon={faUserGroup} />
                   Classes ({classes.length})
                 </span>
               }
@@ -956,7 +1456,9 @@ const ManageEstablishmentDetailsView = ({
                   showTotal: (total, range) =>
                     `${range[0]}-${range[1]} sur ${total} classes`,
                 }}
-                scroll={{ x: 800 }}
+                scroll={{
+                  x: 800,
+                }}
                 locale={{
                   emptyText: (
                     <Empty
@@ -971,7 +1473,7 @@ const ManageEstablishmentDetailsView = ({
             <TabPane
               tab={
                 <span>
-                  <UserOutlined />
+                  <FontAwesomeIcon icon={faUser} />
                   Professeurs ({professors.length})
                 </span>
               }
@@ -989,7 +1491,9 @@ const ManageEstablishmentDetailsView = ({
                   showTotal: (total, range) =>
                     `${range[0]}-${range[1]} sur ${total} professeurs`,
                 }}
-                scroll={{ x: 800 }}
+                scroll={{
+                  x: 800,
+                }}
                 locale={{
                   emptyText: (
                     <Empty
@@ -1004,20 +1508,21 @@ const ManageEstablishmentDetailsView = ({
             <TabPane
               tab={
                 <span>
-                  <InfoCircleOutlined />
+                  <FontAwesomeIcon icon={faCircleInfo} />
                   Informations Système
                 </span>
               }
               key="3"
             >
               <Descriptions
-                column={{ xs: 1, sm: 2, md: 3 }}
+                column={{
+                  xs: 1,
+                  sm: 2,
+                  md: 3,
+                }}
                 bordered
                 size="small"
               >
-                <Descriptions.Item label="ID">
-                  <Text code>{establishment.id}</Text>
-                </Descriptions.Item>
                 <Descriptions.Item label="Date de création">
                   <Text>
                     {establishment.dateCreation
@@ -1027,40 +1532,38 @@ const ManageEstablishmentDetailsView = ({
                             year: "numeric",
                             month: "long",
                             day: "numeric",
-                          }
+                          },
                         )
                       : establishment.creationDate
-                      ? new Date(establishment.creationDate).toLocaleDateString(
-                          "fr-FR",
-                          {
+                        ? new Date(
+                            establishment.creationDate,
+                          ).toLocaleDateString("fr-FR", {
                             year: "numeric",
                             month: "long",
                             day: "numeric",
-                          }
-                        )
-                      : "N/A"}
+                          })
+                        : "N/A"}
                   </Text>
                 </Descriptions.Item>
                 <Descriptions.Item label="Dernière modification">
                   <Text>
                     {establishment.dateModification
                       ? new Date(
-                          establishment.dateModification
+                          establishment.dateModification,
                         ).toLocaleDateString("fr-FR", {
                           year: "numeric",
                           month: "long",
                           day: "numeric",
                         })
                       : establishment.lastModified
-                      ? new Date(establishment.lastModified).toLocaleDateString(
-                          "fr-FR",
-                          {
+                        ? new Date(
+                            establishment.lastModified,
+                          ).toLocaleDateString("fr-FR", {
                             year: "numeric",
                             month: "long",
                             day: "numeric",
-                          }
-                        )
-                      : "N/A"}
+                          })
+                        : "N/A"}
                   </Text>
                 </Descriptions.Item>
                 <Descriptions.Item label="Code Unique" span={3}>
@@ -1070,14 +1573,18 @@ const ManageEstablishmentDetailsView = ({
                   <Badge
                     count={classes.length}
                     showZero
-                    style={{ backgroundColor: "#52c41a" }}
+                    style={{
+                      backgroundColor: "#52c41a",
+                    }}
                   />
                 </Descriptions.Item>
                 <Descriptions.Item label="Classes Actives" span={1}>
                   <Badge
                     count={classes.filter((c) => c.etat === "ACTIF").length}
                     showZero
-                    style={{ backgroundColor: "#1890ff" }}
+                    style={{
+                      backgroundColor: "#1890ff",
+                    }}
                   />
                 </Descriptions.Item>
                 <Descriptions.Item label="Classes en Attente" span={1}>
@@ -1087,14 +1594,18 @@ const ManageEstablishmentDetailsView = ({
                         .length
                     }
                     showZero
-                    style={{ backgroundColor: "#faad14" }}
+                    style={{
+                      backgroundColor: "#faad14",
+                    }}
                   />
                 </Descriptions.Item>
                 <Descriptions.Item label="Total Professeurs" span={3}>
                   <Badge
                     count={professors.length}
                     showZero
-                    style={{ backgroundColor: "#13c2c2" }}
+                    style={{
+                      backgroundColor: "#13c2c2",
+                    }}
                   />
                 </Descriptions.Item>
               </Descriptions>
@@ -1111,8 +1622,61 @@ const ManageEstablishmentDetailsView = ({
           onSuccess={handleProfessorModalSuccess}
         />
       )}
+
+      {/* Class View Modal */}
+      <Modal
+        title={
+          <Space>
+            <FontAwesomeIcon icon={faSchool} style={{ color: "#4f46e5" }} />
+            <span>{selectedClassView?.nom || "Détails de la classe"}</span>
+          </Space>
+        }
+        open={isClassViewModalOpen}
+        onCancel={handleCloseClassViewModal}
+        footer={
+          <Button type="primary" onClick={handleCloseClassViewModal}>
+            Fermer
+          </Button>
+        }
+        width={560}
+        centered
+      >
+        {selectedClassView && (
+          <Descriptions column={1} bordered size="small">
+            <Descriptions.Item label="Nom">
+              {selectedClassView.nom}
+            </Descriptions.Item>
+            <Descriptions.Item label="Niveau">
+              {selectedClassView.niveau || "-"}
+            </Descriptions.Item>
+            <Descriptions.Item label="Description">
+              {selectedClassView.description || "-"}
+            </Descriptions.Item>
+            <Descriptions.Item label="Code d'activation">
+              <Text code>{selectedClassView.codeActivation || "-"}</Text>
+            </Descriptions.Item>
+            <Descriptions.Item label="Statut">
+              {getClassStatusTag(selectedClassView.etat)}
+            </Descriptions.Item>
+            <Descriptions.Item label="Date de création">
+              {selectedClassView.dateCreation
+                ? new Date(selectedClassView.dateCreation).toLocaleDateString(
+                    "fr-FR",
+                  )
+                : "-"}
+            </Descriptions.Item>
+          </Descriptions>
+        )}
+      </Modal>
+
+      {/* Rejet d'une classe : motif (libellé) ou « Autre » + commentaire obligatoire */}
+      <ClassRejectModal
+        open={!!classToReject}
+        className={classToReject?.nom}
+        onConfirm={confirmRejectClass}
+        onCancel={() => setClassToReject(null)}
+      />
     </div>
   );
 };
-
 export default ManageEstablishmentDetailsView;

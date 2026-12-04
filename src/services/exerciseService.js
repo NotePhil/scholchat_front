@@ -1,6 +1,8 @@
 import axios from "axios";
+import { applyAuthInterceptors } from "../utils/axiosConfig";
+import { toServerDateTime } from "../utils/dateUtils";
 
-const BASE_URL = "http://localhost:8486/scholchat";
+const BASE_URL = process.env.REACT_APP_API_BASE_URL;
 
 // ============================================
 // NIVEAU MAPPING
@@ -40,32 +42,7 @@ const createApiInstance = () => {
     },
   });
 
-  instance.interceptors.request.use(
-    (config) => {
-      const token =
-        localStorage.getItem("accessToken") ||
-        localStorage.getItem("authToken") ||
-        sessionStorage.getItem("accessToken") ||
-        sessionStorage.getItem("authToken");
-
-      if (token) {
-        config.headers.Authorization = `Bearer ${token}`;
-      }
-      return config;
-    },
-    (error) => Promise.reject(error)
-  );
-
-  instance.interceptors.response.use(
-    (response) => response,
-    (error) => {
-      if (error.response?.status === 401 || error.response?.status === 403) {
-        console.error("Authentication error - Token may be expired");
-      }
-      return Promise.reject(error);
-    }
-  );
-
+  applyAuthInterceptors(instance);
   return instance;
 };
 
@@ -87,8 +64,10 @@ const handleError = (error, context = "") => {
     if (error.response.status === 401) {
       throw new Error("Non authentifié. Veuillez vous reconnecter.");
     } else if (error.response.status === 403) {
+      // Le serveur explique le refus (ex. profil élève/parent actif) : on garde son message.
       throw new Error(
-        "Accès refusé. Vous n'avez pas les permissions nécessaires."
+        error.response.data?.message ||
+          "Accès refusé. Vous n'avez pas les permissions nécessaires."
       );
     }
 
@@ -310,22 +289,22 @@ class ExerciseProgrammerService {
       const formattedData = {
         exerciseId: exerciseProgrammerData.exerciseId,
         programmeParId: exerciseProgrammerData.programmeParId,
-        dateExoPrevue:
-          typeof exerciseProgrammerData.dateExoPrevue === "string"
-            ? exerciseProgrammerData.dateExoPrevue
-            : new Date(exerciseProgrammerData.dateExoPrevue).toISOString(),
-        dateDebutExoEffectif:
-          typeof exerciseProgrammerData.dateDebutExoEffectif === "string"
-            ? exerciseProgrammerData.dateDebutExoEffectif
-            : new Date(
-                exerciseProgrammerData.dateDebutExoEffectif
-              ).toISOString(),
-        dateFinExoEffectif:
-          typeof exerciseProgrammerData.dateFinExoEffectif === "string"
-            ? exerciseProgrammerData.dateFinExoEffectif
-            : new Date(exerciseProgrammerData.dateFinExoEffectif).toISOString(),
+        dateExoPrevue: toServerDateTime(exerciseProgrammerData.dateExoPrevue),
+        dateDebutExoEffectif: toServerDateTime(
+          exerciseProgrammerData.dateDebutExoEffectif
+        ),
+        dateFinExoEffectif: toServerDateTime(
+          exerciseProgrammerData.dateFinExoEffectif
+        ),
         etat: exerciseProgrammerData.etat || "BROUILLON",
         classeIds: exerciseProgrammerData.classeIds || [],
+        // Course programmed in the class (required for every class: 400 COURS_REQUIS otherwise)
+        coursId: exerciseProgrammerData.coursId || null,
+        // One course per class {classeId: coursId}; classes mapped to different
+        // courses get one programmation each (response.programmations / nombreProgrammations).
+        ...(exerciseProgrammerData.coursParClasse
+          ? { coursParClasse: exerciseProgrammerData.coursParClasse }
+          : {}),
       };
 
       console.log(
@@ -367,11 +346,19 @@ class ExerciseProgrammerService {
       const formattedData = {
         exerciseId: exerciseProgrammerData.exerciseId,
         programmeParId: exerciseProgrammerData.programmeParId,
-        dateExoPrevue: exerciseProgrammerData.dateExoPrevue,
-        dateDebutExoEffectif: exerciseProgrammerData.dateDebutExoEffectif,
-        dateFinExoEffectif: exerciseProgrammerData.dateFinExoEffectif,
+        dateExoPrevue: toServerDateTime(exerciseProgrammerData.dateExoPrevue),
+        dateDebutExoEffectif: toServerDateTime(exerciseProgrammerData.dateDebutExoEffectif),
+        dateFinExoEffectif: toServerDateTime(exerciseProgrammerData.dateFinExoEffectif),
         etat: exerciseProgrammerData.etat || "ACTIF",
         classeIds: exerciseProgrammerData.classeIds || [],
+        // Course programmed in the class (required for every class: 400 COURS_REQUIS otherwise)
+        coursId: exerciseProgrammerData.coursId || null,
+        // One course per class {classeId: coursId}; classes mapped to different
+        // courses get one programmation each (response.programmations / nombreProgrammations).
+        ...(exerciseProgrammerData.coursParClasse
+          ? { coursParClasse: exerciseProgrammerData.coursParClasse }
+          : {}),
+        typeAssignation: exerciseProgrammerData.typeAssignation,
       };
 
       console.log(
@@ -425,6 +412,18 @@ class ExerciseProgrammerService {
       return response.data;
     } catch (error) {
       handleError(error, "getExercisesProgrammesParClasse");
+    }
+  }
+
+  async getExercisesProgrammesParExercise(exerciseId) {
+    try {
+      if (!exerciseId) throw new Error("L'ID de l'exercice est requis");
+      const response = await this.api.get(
+        `/exercises-programmer/exercise/${exerciseId}`
+      );
+      return response.data;
+    } catch (error) {
+      handleError(error, "getExercisesProgrammesParExercise");
     }
   }
 
@@ -502,16 +501,10 @@ class QuestionReponseService {
         throw new Error("L'intitulé et le type de question sont requis");
       }
 
-      const formattedData = {
-        intitule: questionData.intitule,
-        reponse: questionData.reponse || "",
-        typeQuestion: questionData.typeQuestion,
-      };
-
-      console.log("Creating question:", JSON.stringify(formattedData, null, 2));
+      console.log("Creating question:", JSON.stringify(questionData, null, 2));
       const response = await this.api.post(
         `/questions/exercise/${exerciseId}`,
-        formattedData
+        questionData
       );
       return response.data;
     } catch (error) {
@@ -537,9 +530,13 @@ class QuestionReponseService {
         intitule: questionData.intitule,
         reponse: questionData.reponse,
         typeQuestion: questionData.typeQuestion,
+        points: questionData.points,
+        choixReponses: questionData.choixReponses,
+        // Full current list: the backend keeps medias sent with an id, adds
+        // those without one and deletes the rest. Omitted → left unchanged.
+        ...(questionData.medias !== undefined && { medias: questionData.medias }),
       };
 
-      console.log("Updating question:", JSON.stringify(formattedData, null, 2));
       const response = await this.api.put(
         `/questions/${questionId}`,
         formattedData
@@ -702,8 +699,9 @@ class ParticipationExerciseService {
       const formattedData = {
         utilisateurId: participationData.utilisateurId,
         exerciseProgrammerId: participationData.exerciseProgrammerId,
-        dateDebut: participationData.dateDebut || new Date().toISOString(),
-        dateFin: participationData.dateFin,
+        dateDebut:
+          toServerDateTime(participationData.dateDebut) || new Date().toISOString(),
+        dateFin: toServerDateTime(participationData.dateFin),
         note: participationData.note,
         appreciation: participationData.appreciation,
       };
@@ -736,10 +734,11 @@ class ParticipationExerciseService {
       const formattedData = {
         utilisateurId: participationData.utilisateurId,
         exerciseProgrammerId: participationData.exerciseProgrammerId,
-        dateDebut: participationData.dateDebut,
-        dateFin: participationData.dateFin,
+        dateDebut: toServerDateTime(participationData.dateDebut),
+        dateFin: toServerDateTime(participationData.dateFin),
         note: participationData.note,
         appreciation: participationData.appreciation,
+        etatSoumission: participationData.etatSoumission,
       };
 
       console.log(
@@ -782,6 +781,54 @@ class ParticipationExerciseService {
     }
   }
 
+  /**
+   * Notation directe (évaluation faite sur papier, sans questions en ligne) : tous les élèves des classes de
+   * l'exercice programmé, avec leur note / appréciation si déjà saisies. `etatSoumission` null = pas encore
+   * noté et aucune copie en ligne.
+   */
+  async getGrilleNotationDirecte(exerciseProgrammerId) {
+    try {
+      if (!exerciseProgrammerId) {
+        throw new Error("L'ID de l'exercice programmé est requis");
+      }
+      const response = await this.api.get(
+        `/participations-exercises/exercise/${exerciseProgrammerId}/notation-directe`
+      );
+      return Array.isArray(response.data) ? response.data : [];
+    } catch (error) {
+      handleError(error, "getGrilleNotationDirecte");
+    }
+  }
+
+  /**
+   * Le professeur saisit (ou corrige) la note et l'appréciation d'un élève sans copie en ligne : la
+   * participation est créée / mise à jour à l'état CORRIGE et l'élève est notifié.
+   */
+  async noterDirectement({ utilisateurId, exerciseProgrammerId, note, appreciation }) {
+    try {
+      if (!utilisateurId || !exerciseProgrammerId) {
+        throw new Error(
+          "L'ID utilisateur et l'ID exercice programmé sont requis"
+        );
+      }
+      if (note === null || note === undefined || String(note).trim() === "") {
+        throw new Error("La note est obligatoire");
+      }
+      const response = await this.api.put(
+        "/participations-exercises/notation-directe",
+        {
+          utilisateurId,
+          exerciseProgrammerId,
+          note: String(note).trim(),
+          appreciation: appreciation ? String(appreciation).trim() : null,
+        }
+      );
+      return response.data;
+    } catch (error) {
+      handleError(error, "noterDirectement");
+    }
+  }
+
   async deleteParticipation(utilisateurId, exerciseProgrammerId) {
     try {
       if (!utilisateurId || !exerciseProgrammerId) {
@@ -804,8 +851,7 @@ class ParticipationExerciseService {
 const formatDateTime = (dateString) => {
   if (!dateString) return null;
   try {
-    const date = new Date(dateString);
-    return date.toISOString();
+    return toServerDateTime(dateString);
   } catch (error) {
     console.error("Date formatting error:", error);
     return null;
@@ -840,7 +886,7 @@ export const utils = {
   mapNiveauToEnum,
 };
 
-export default {
+const exerciseServiceExport = {
   exercise: exerciseService,
   exerciseProgrammer: exerciseProgrammerService,
   questionReponse: questionReponseService,
@@ -848,3 +894,5 @@ export default {
   participationExercise: participationExerciseService,
   utils,
 };
+
+export default exerciseServiceExport;
