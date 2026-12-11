@@ -438,7 +438,7 @@ const ExerciseDetailsView = ({
                     Programmer
                   </button>
                   <button
-                    onClick={() => setEditing(true)}
+                    onClick={() => (onEdit ? onEdit(exerciseId) : setEditing(true))}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold text-white transition-all hover:bg-white/25"
                     style={{
                       background: "rgba(255,255,255,0.18)",

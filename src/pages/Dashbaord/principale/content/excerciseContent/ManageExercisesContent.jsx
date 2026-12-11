@@ -21,6 +21,7 @@ import CreateExerciseForm from "./CreateExerciseForm";
 import EditExerciseForm from "./EditExerciseForm";
 import ExerciseDetailsView from "./ExerciseDetailsView";
 import StudentExerciseView from "./StudentExerciseView";
+import StudentExerciseResultView from "./StudentExerciseResultView";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faArrowLeft,
@@ -288,8 +289,11 @@ const ManageExercisesContent = ({ onBack, setActiveTab, tabData }) => {
                     allMap.set(prog.id, {
                       // The programmer record ID is used as the card key
                       exerciseProgrammerId: prog.id,
-                      // The base exercise ID is what /questions/exercise/{id} needs
-                      exerciseId,
+                      // The base exercise ID or snapshot ID for /questions/exercise/{id}
+                      exerciseId: myParticipation?.exerciseSnapshotId || exerciseId,
+                      baseExerciseId: prog.baseExerciseId || exerciseId,
+                      pendingExerciseId: prog.pendingExerciseId || null,
+                      dateDerniereModification: prog.dateDerniereModification || null,
                       nom: prog.nom || "Sans titre",
                       description: prog.description || "",
                       niveau: prog.niveau,
@@ -386,6 +390,50 @@ const ManageExercisesContent = ({ onBack, setActiveTab, tabData }) => {
     setError("");
     setSuccessMessage("");
   };
+  const isParentRole = (localStorage.getItem("userRole") || "")
+    .toUpperCase()
+    .includes("PARENT");
+  const activeLearnerId = isParentRole
+    ? localStorage.getItem("selectedChildId") || localStorage.getItem("userId")
+    : sessionStorage.getItem("userId") || localStorage.getItem("userId");
+  const activeChildName = isParentRole
+    ? (localStorage.getItem("selectedChildName") || "").trim()
+    : "";
+  const activeChildHasAccount =
+    isParentRole && localStorage.getItem("selectedChildHasAccount") === "true";
+  const viewerCanAnswer = !isParentRole || !activeChildHasAccount;
+
+  const handleViewResult = (exerciseObj, participation) => {
+    const effectiveExerciseId =
+      participation?.exerciseSnapshotId ||
+      exerciseObj?.myParticipation?.exerciseSnapshotId ||
+      exerciseObj?.exerciseId;
+    setSelectedExerciseId(effectiveExerciseId);
+    setSelectedExerciseProgrammerId(exerciseObj?.exerciseProgrammerId || null);
+    setSelectedExerciseData({
+      ...exerciseObj,
+      exerciseId: effectiveExerciseId,
+      myParticipation: participation || exerciseObj?.myParticipation || null,
+    });
+    setCurrentView("result");
+    setError("");
+    setSuccessMessage("");
+  };
+
+  const handleAcceptUpdate = async (exerciseObj) => {
+    if (!exerciseObj?.exerciseProgrammerId) return;
+    try {
+      await participationExerciseService.accepterMiseAJour(
+        exerciseObj.exerciseProgrammerId,
+        activeLearnerId,
+      );
+      message.success("Exercice actualisé avec les dernières modifications du professeur.");
+      await fetchExercises();
+    } catch (err) {
+      message.error(err.message || "Impossible d'actualiser l'exercice.");
+    }
+  };
+
   const handleShowCreateForm = () => {
     setCurrentView("create");
     setError("");
@@ -787,6 +835,9 @@ const ManageExercisesContent = ({ onBack, setActiveTab, tabData }) => {
                 successMessage={successMessage}
                 refreshing={refreshing}
                 onSelectExercise={handleSelectExercise}
+                onEditExercise={canCreateExercise ? handleShowEditForm : null}
+                onViewResult={!canCreateExercise ? handleViewResult : null}
+                onAcceptUpdate={!canCreateExercise ? handleAcceptUpdate : null}
                 onRefresh={handleRefresh}
                 onDelete={handleDeleteExercise}
                 onBack={onBack}
@@ -794,6 +845,9 @@ const ManageExercisesContent = ({ onBack, setActiveTab, tabData }) => {
                   canCreateExercise ? handleShowCreateForm : null
                 }
                 canCreate={canCreateExercise}
+                canAnswer={viewerCanAnswer}
+                isParentView={isParentRole}
+                childName={activeChildName}
                 participationMap={participationMap}
               />
             )}
@@ -841,6 +895,19 @@ const ManageExercisesContent = ({ onBack, setActiveTab, tabData }) => {
           />
         )}
 
+        {/* Student / Parent Result View (copy & expected answers) */}
+        {currentView === "result" && selectedExerciseData?.exerciseId && (
+          <StudentExerciseResultView
+            exerciseId={selectedExerciseData.exerciseId}
+            exerciseName={selectedExerciseData.nom}
+            learnerId={activeLearnerId}
+            learnerName={isParentRole ? activeChildName : ""}
+            participation={selectedExerciseData.myParticipation || null}
+            deadline={selectedExerciseData.dateFinExoEffectif}
+            onBack={handleBackToList}
+          />
+        )}
+
         {/* Student Take Exercise View */}
         {currentView === "take-exercise" &&
           selectedExerciseData?.exerciseId && (
@@ -851,11 +918,14 @@ const ManageExercisesContent = ({ onBack, setActiveTab, tabData }) => {
               }
               exerciseId={selectedExerciseData.exerciseId}
               exerciseProgrammerId={selectedExerciseData.exerciseProgrammerId}
+              pendingExerciseId={selectedExerciseData.pendingExerciseId || null}
               exerciseName={selectedExerciseData.nom}
               exerciseDescription={selectedExerciseData.description}
               existingParticipation={
                 selectedExerciseData.myParticipation || null
               }
+              learnerId={activeLearnerId}
+              learnerName={isParentRole ? activeChildName : ""}
               deadline={selectedExerciseData.dateFinExoEffectif}
               onBack={handleBackToList}
               onComplete={() => {
@@ -889,7 +959,10 @@ const ManageExercisesContent = ({ onBack, setActiveTab, tabData }) => {
               onCancel={handleBackToList}
               onError={setError}
               onSuccess={setSuccessMessage}
-              onBackToDetails={handleSelectExercise}
+              onBackToDetails={(id) => {
+                fetchExercises();
+                handleSelectExercise(id);
+              }}
             />
           </div>
         )}

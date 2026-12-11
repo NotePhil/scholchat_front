@@ -358,13 +358,13 @@ const MobileBottomNav = ({
         items = [
           {
             icon: BookOpen,
-            label: "Cours",
+            label: "Mes cours",
             color: "bg-emerald-500",
             tab: "courses",
           },
           {
             icon: Book,
-            label: "Programmer",
+            label: "Cours prog.",
             color: "bg-cyan-500",
             tab: "schedule-course",
           },

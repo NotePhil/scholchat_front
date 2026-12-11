@@ -117,15 +117,28 @@ const ProgrammationCorrections = ({ prog, focusStudentId = null }) => {
           .catch(() => prog.participations || []),
       ]);
 
-      // 2. Questions — fetch full questions using exerciseId from fresh prog
-      //    ExerciseProgrammer model has exerciseId field
-      const exerciseId = freshProg.exerciseId;
+      // 2. Questions — fetch full questions for the programmation's snapshot AND any
+      //    additional snapshot IDs referenced by students who accepted an update.
+      const snapshotIds = new Set();
+      if (freshProg.exerciseId) snapshotIds.add(freshProg.exerciseId);
+      if (freshProg.pendingExerciseId) snapshotIds.add(freshProg.pendingExerciseId);
+      (freshParticipations || []).forEach((p) => {
+        if (p?.exerciseSnapshotId) snapshotIds.add(p.exerciseSnapshotId);
+      });
       let resolvedQuestions = [];
-      if (exerciseId) {
-        resolvedQuestions = await questionReponseService
-          .getQuestionsByExercise(exerciseId)
-          .catch(() => freshProg.questions || []);
-      } else {
+      if (snapshotIds.size > 0) {
+        const fetchedLists = await Promise.all(
+          Array.from(snapshotIds).map((exId) =>
+            questionReponseService.getQuestionsByExercise(exId).catch(() => []),
+          ),
+        );
+        const byQId = new Map();
+        fetchedLists.flat().forEach((q) => {
+          if (q?.id && !byQId.has(q.id)) byQId.set(q.id, q);
+        });
+        resolvedQuestions = Array.from(byQId.values());
+      }
+      if (resolvedQuestions.length === 0) {
         resolvedQuestions = freshProg.questions || [];
       }
 
@@ -336,11 +349,20 @@ const ProgrammationCorrections = ({ prog, focusStudentId = null }) => {
       ...prev,
       [studentId]: page,
     }));
-  const totalQuestionPages = (studentId) =>
-    Math.ceil(questions.length / QUESTION_PAGE_SIZE);
+  const questionsForStudent = (student) => {
+    const snapId = student?.participation?.exerciseSnapshotId || prog.exerciseId;
+    if (!snapId) return questions;
+    const filtered = questions.filter((q) => !q.exerciseId || q.exerciseId === snapId);
+    return filtered.length > 0 ? filtered : questions;
+  };
+  const totalQuestionPages = (studentId) => {
+    const st = studentMap[studentId];
+    return Math.ceil(questionsForStudent(st).length / QUESTION_PAGE_SIZE);
+  };
   const paginatedQuestions = (studentId) => {
     const page = getQuestionPage(studentId);
-    return questions.slice(
+    const list = questionsForStudent(studentMap[studentId]);
+    return list.slice(
       (page - 1) * QUESTION_PAGE_SIZE,
       page * QUESTION_PAGE_SIZE,
     );
@@ -782,7 +804,7 @@ const ProgrammationCorrections = ({ prog, focusStudentId = null }) => {
                                   loading={saving === gradeKey}
                                   disabled={
                                     gradeInputs[gradeKey]?.estCorrecte ===
-                                      undefined && !gradeInputs[gradeKey]?.note
+                                    undefined && !gradeInputs[gradeKey]?.note
                                   }
                                   onClick={() => saveGrade(student.id, q.id)}
                                 >
@@ -1138,12 +1160,12 @@ const ExerciseCorrectionsContent = ({ tabData = null }) => {
           prev.some((p) => String(p.id) === String(prog.id))
             ? prev
             : [
-                {
-                  ...prog,
-                  isOwn: String(prog.programmeParId) === String(userId),
-                },
-                ...prev,
-              ],
+              {
+                ...prog,
+                isOwn: String(prog.programmeParId) === String(userId),
+              },
+              ...prev,
+            ],
         );
         select();
       })
@@ -1168,8 +1190,8 @@ const ExerciseCorrectionsContent = ({ tabData = null }) => {
         if (user)
           setProfessorName(
             `${user.prenom || ""} ${user.nom || ""}`.trim() ||
-              user.email ||
-              null,
+            user.email ||
+            null,
           );
         else setProfessorName(null);
       })
@@ -1183,9 +1205,9 @@ const ExerciseCorrectionsContent = ({ tabData = null }) => {
   const fmtDate = (d) =>
     d
       ? new Date(d).toLocaleDateString("fr-FR", {
-          day: "2-digit",
-          month: "short",
-        })
+        day: "2-digit",
+        month: "short",
+      })
       : "—";
   if (loading) {
     return (

@@ -43,10 +43,16 @@ const ExerciseList = ({
   loading,
   refreshing,
   onSelectExercise,
+  onEditExercise,
+  onViewResult,
+  onAcceptUpdate,
   onRefresh,
   onDelete,
   onCreateExercise,
   canCreate,
+  canAnswer = true,
+  isParentView = false,
+  childName = "",
   participationMap: participationMapProp,
 }) => {
   const [searchText, setSearchText] = useState("");
@@ -71,7 +77,7 @@ const ExerciseList = ({
         });
         setParticipationMapLocal(map);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [canCreate, participationMapProp, exercises]);
   const participationMap = participationMapProp || participationMapLocal;
 
@@ -411,7 +417,11 @@ const ExerciseList = ({
                   }}
                 />
               }
-              onClick={() => onSelectExercise(record.id)}
+              onClick={() =>
+                onEditExercise
+                  ? onEditExercise(record.id)
+                  : onSelectExercise(record.id)
+              }
               style={{
                 borderRadius: 6,
               }}
@@ -621,6 +631,15 @@ const ExerciseList = ({
                 const deadline = parseServerDate(exercise.dateFinExoEffectif);
                 const deadlinePassed =
                   !!deadline && deadline.getTime() < Date.now();
+                const effectiveExerciseId =
+                  participation?.exerciseSnapshotId || exercise.exerciseId;
+                const hasUpdate =
+                  !paper &&
+                  !isSubmitted &&
+                  !deadlinePassed &&
+                  !!exercise.pendingExerciseId &&
+                  String(effectiveExerciseId) !==
+                  String(exercise.pendingExerciseId);
                 // Use exerciseProgrammerId as the card key (unique per programmer record)
                 const cardKey =
                   exercise.exerciseProgrammerId || exercise.exerciseId;
@@ -661,8 +680,8 @@ const ExerciseList = ({
                             <FontAwesomeIcon icon={faCalendarDays} />
                             {exercise.dateExoPrevue
                               ? new Date(
-                                  exercise.dateExoPrevue,
-                                ).toLocaleDateString("fr-FR")
+                                exercise.dateExoPrevue,
+                              ).toLocaleDateString("fr-FR")
                               : "—"}
                           </span>
                         )}
@@ -692,49 +711,49 @@ const ExerciseList = ({
                       )}
                       {(exercise.dateExoPrevue ||
                         exercise.dateFinExoEffectif) && (
-                        <div className="flex items-center gap-2 mb-2 flex-wrap">
-                          {exercise.dateExoPrevue && (
-                            <span className="text-[11px] text-gray-500 flex items-center gap-1">
-                              <FontAwesomeIcon
-                                icon={faCalendarDays}
-                                style={{
-                                  fontSize: 10,
-                                }}
-                              />
-                              Prévu:{" "}
-                              {new Date(exercise.dateExoPrevue).toLocaleString(
-                                "fr-FR",
-                                {
+                          <div className="flex items-center gap-2 mb-2 flex-wrap">
+                            {exercise.dateExoPrevue && (
+                              <span className="text-[11px] text-gray-500 flex items-center gap-1">
+                                <FontAwesomeIcon
+                                  icon={faCalendarDays}
+                                  style={{
+                                    fontSize: 10,
+                                  }}
+                                />
+                                Prévu:{" "}
+                                {new Date(exercise.dateExoPrevue).toLocaleString(
+                                  "fr-FR",
+                                  {
+                                    day: "2-digit",
+                                    month: "2-digit",
+                                    year: "numeric",
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  },
+                                )}
+                              </span>
+                            )}
+                            {exercise.dateFinExoEffectif && (
+                              <span className="text-[11px] text-red-400 flex items-center gap-1">
+                                <FontAwesomeIcon
+                                  icon={faClock}
+                                  style={{
+                                    fontSize: 10,
+                                  }}
+                                />
+                                Fin:{" "}
+                                {new Date(
+                                  exercise.dateFinExoEffectif,
+                                ).toLocaleString("fr-FR", {
                                   day: "2-digit",
                                   month: "2-digit",
-                                  year: "numeric",
                                   hour: "2-digit",
                                   minute: "2-digit",
-                                },
-                              )}
-                            </span>
-                          )}
-                          {exercise.dateFinExoEffectif && (
-                            <span className="text-[11px] text-red-400 flex items-center gap-1">
-                              <FontAwesomeIcon
-                                icon={faClock}
-                                style={{
-                                  fontSize: 10,
-                                }}
-                              />
-                              Fin:{" "}
-                              {new Date(
-                                exercise.dateFinExoEffectif,
-                              ).toLocaleString("fr-FR", {
-                                day: "2-digit",
-                                month: "2-digit",
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              })}
-                            </span>
-                          )}
-                        </div>
-                      )}
+                                })}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       {exercise.description && (
                         <Text
                           type="secondary"
@@ -819,7 +838,25 @@ const ExerciseList = ({
                           )}
                         </div>
                       )}
-                      <div className="mt-auto pt-3 border-t border-gray-100 flex items-center justify-between">
+                      {hasUpdate && (
+                        <div className="mb-2 px-2.5 py-2 rounded-lg bg-blue-50 border border-blue-200 flex flex-col gap-1.5">
+                          <span className="text-xs font-semibold text-blue-800">
+                            Exercice modifié par le professeur
+                          </span>
+                          {canAnswer && onAcceptUpdate && (
+                            <Button
+                              size="small"
+                              type="primary"
+                              icon={<FontAwesomeIcon icon={faArrowsRotate} />}
+                              onClick={() => onAcceptUpdate(exercise)}
+                              style={{ borderRadius: 6, alignSelf: "flex-start" }}
+                            >
+                              Accepter et actualiser
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                      <div className="mt-auto pt-3 border-t border-gray-100 flex items-center justify-between gap-2">
                         <span className="text-xs text-gray-500">
                           {questionCount > 0
                             ? `${questionCount} question${questionCount > 1 ? "s" : ""}`
@@ -833,21 +870,53 @@ const ExerciseList = ({
                             {isGraded ? "Note saisie" : "En attente de la note"}
                           </span>
                         )}
-                        {/* Deadline passed: it can no longer be started or handed in */}
+                        {/* Submitted or graded: view copy & correction (student + parent) */}
+                        {!paper && isSubmitted && onViewResult && (
+                          <Button
+                            size="small"
+                            icon={<FontAwesomeIcon icon={faEye} />}
+                            onClick={() => onViewResult(exercise, participation)}
+                            style={{ borderRadius: 8 }}
+                          >
+                            {isGraded
+                              ? "Voir la correction"
+                              : isParentView
+                                ? "Voir la copie"
+                                : "Voir ma copie"}
+                          </Button>
+                        )}
+                        {/* Deadline passed without submission: view expected answers */}
                         {!paper && !isSubmitted && deadlinePassed && (
+                          onViewResult ? (
+                            <Button
+                              size="small"
+                              icon={<FontAwesomeIcon icon={faEye} />}
+                              onClick={() => onViewResult(exercise, participation)}
+                              style={{ borderRadius: 8 }}
+                            >
+                              Voir le corrigé
+                            </Button>
+                          ) : (
+                            <span className="text-xs text-gray-500 italic">
+                              Date limite dépassée
+                            </span>
+                          )
+                        )}
+                        {/* Adult child in parent view: read-only until submitted or expired */}
+                        {!paper && !isSubmitted && !deadlinePassed && !canAnswer && (
                           <span className="text-xs text-gray-500 italic">
-                            Date limite dépassée
+                            À rendre par {childName || "l'élève"}
                           </span>
                         )}
-                        {/* Only show action button for non-submitted exercises */}
-                        {!paper && !isSubmitted && !deadlinePassed && (
+                        {/* Open & answerable exercise */}
+                        {!paper && !isSubmitted && !deadlinePassed && canAnswer && (
                           <Button
                             type="primary"
                             size="small"
                             icon={<FontAwesomeIcon icon={faCirclePlay} />}
                             onClick={() =>
                               onSelectExercise(
-                                exercise.exerciseId,
+                                effectiveExerciseId,
                                 exercise.exerciseProgrammerId,
                               )
                             }
@@ -855,7 +924,11 @@ const ExerciseList = ({
                               borderRadius: 8,
                             }}
                           >
-                            {isEnCours ? "Continuer" : "Commencer"}
+                            {isParentView
+                              ? "Rendre pour l'enfant"
+                              : isEnCours
+                                ? "Continuer"
+                                : "Commencer"}
                           </Button>
                         )}
                       </div>
@@ -1100,7 +1173,11 @@ const ExerciseList = ({
                           }}
                         />
                       }
-                      onClick={() => onSelectExercise(record.id)}
+                      onClick={() =>
+                        onEditExercise
+                          ? onEditExercise(record.id)
+                          : onSelectExercise(record.id)
+                      }
                       style={{
                         borderRadius: 6,
                       }}

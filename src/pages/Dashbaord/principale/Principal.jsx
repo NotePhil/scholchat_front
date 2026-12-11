@@ -292,9 +292,6 @@ const Principal = () => {
   const [parentChildren, setParentChildren] = useState([]);
   const [selectedChild, setSelectedChild] = useState(null);
   const [showChildDropdown, setShowChildDropdown] = useState(false);
-  const [pendingChildSwitch, setPendingChildSwitch] = useState(null);
-  const [showChildAuthModal, setShowChildAuthModal] = useState(false);
-  const [childAuthLoading, setChildAuthLoading] = useState(false);
   // Parent "limited mode" (parentAEnfantValide === false): until one of the
   // children is accepted in a class, only « Mes enfants », Profil/Paramètres
   // and the notifications are available.
@@ -392,10 +389,10 @@ const Principal = () => {
       const autoSelect = found || kids[0];
       setSelectedChild(autoSelect);
       // Minor (no own account) → the parent answers homework for them; adult → read-only.
-      localStorage.setItem(
-        "selectedChildHasAccount",
-        autoSelect.email ? "true" : "false",
+      const isAdult = Boolean(
+        autoSelect.majeur || (autoSelect.email && String(autoSelect.email).trim()),
       );
+      localStorage.setItem("selectedChildHasAccount", isAdult ? "true" : "false");
       if (!found) {
         localStorage.setItem("selectedChildId", autoSelect.id);
         localStorage.setItem(
@@ -435,15 +432,13 @@ const Principal = () => {
     return () =>
       window.removeEventListener("childrenUpdated", fetchParentChildren);
   }, [fetchParentChildren]);
+  // Direct child switch (matches mobile behavior: no password prompt when switching between children)
   const handleChildSwitch = (child) => {
-    // If switching to a different child, require password verification
-    if (selectedChild && selectedChild.id !== child.id) {
-      setPendingChildSwitch(child);
+    if (!child) return;
+    if (selectedChild && String(selectedChild.id) === String(child.id)) {
       setShowChildDropdown(false);
-      setShowChildAuthModal(true);
       return;
     }
-    // Same child or first selection - just switch
     doChildSwitch(child);
   };
   const doChildSwitch = (child) => {
@@ -455,13 +450,13 @@ const Principal = () => {
     localStorage.setItem("selectedChildId", child.id);
     localStorage.setItem(
       "selectedChildName",
-      `${child.prenom || ""} ${child.nom || ""}`,
+      `${child.prenom || ""} ${child.nom || ""}`.trim(),
     );
     localStorage.setItem("selectedChildNiveau", child.niveau || "");
-    localStorage.setItem(
-      "selectedChildHasAccount",
-      child.email ? "true" : "false",
+    const isAdult = Boolean(
+      child.majeur || (child.email && String(child.email).trim()),
     );
+    localStorage.setItem("selectedChildHasAccount", isAdult ? "true" : "false");
     setShowChildDropdown(false);
     // Trigger full refresh of all child data
     window.dispatchEvent(new Event("childChanged"));
@@ -869,6 +864,7 @@ const Principal = () => {
         return (
           <ProfessorCoursesContent
             {...contentProps}
+            onBack={() => handleTabChange("dashboard")}
             setActiveTab={handleTabChange}
           />
         );
@@ -880,7 +876,12 @@ const Principal = () => {
           />
         );
       case "schedule-course":
-        return <CoursProgrammerContent {...contentProps} />;
+        return (
+          <CoursProgrammerContent
+            {...contentProps}
+            onBack={() => handleTabChange("courses")}
+          />
+        );
       case "manage-exercises":
         return <ManageExercisesContent {...contentProps} />;
       case "devoirs":
@@ -988,9 +989,9 @@ const Principal = () => {
       students: "Gérer Élèves",
       others: "Gérer Autres Utilisateurs",
       activities: "Activités",
-      courses: "Gérer les Cours",
+      courses: "Gestion des Cours",
       "create-course": "Créer un Cours",
-      "schedule-course": "Programmer le Cours",
+      "schedule-course": "Cours Programmés",
       "manage-exercises": "Gérer les Exercices",
       devoirs: "Mes Devoirs",
       "schedule-exercise": "Programmer les Exercices",
@@ -1023,7 +1024,7 @@ const Principal = () => {
   const sessionExpiredModal = (
     <Modal
       isOpen={showTokenExpiredModal}
-      onRequestClose={() => {}}
+      onRequestClose={() => { }}
       contentLabel="Session expirée"
       className="session-expired-modal"
       overlayClassName="session-expired-overlay"
@@ -1182,9 +1183,9 @@ const Principal = () => {
         onAddRole={
           getStoredAddableRoles().length > 0
             ? () => {
-                setShowRoleSwitchModal(false);
-                setShowAddRoleModal(true);
-              }
+              setShowRoleSwitchModal(false);
+              setShowAddRoleModal(true);
+            }
             : null
         }
         onClose={() => setShowRoleSwitchModal(false)}
@@ -1249,48 +1250,6 @@ const Principal = () => {
         onClose={() => {
           setShowReAuthModal(false);
           setPendingRoleSwitch(null);
-        }}
-      />
-
-      {/* Child Switch Auth Modal */}
-      <ReAuthModal
-        isOpen={showChildAuthModal}
-        email={localStorage.getItem("userEmail")}
-        loading={childAuthLoading}
-        onConfirm={async (encryptedPassword) => {
-          setChildAuthLoading(true);
-          try {
-            // Verify password by calling login
-            const response = await fetch(
-              `${process.env.REACT_APP_API_BASE_URL}/auth/login`,
-              {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                  email: localStorage.getItem("userEmail"),
-                  password: encryptedPassword,
-                }),
-              },
-            );
-            if (!response.ok) throw new Error("Mot de passe incorrect");
-
-            // Password verified - do the switch
-            setShowChildAuthModal(false);
-            if (pendingChildSwitch) {
-              doChildSwitch(pendingChildSwitch);
-              setPendingChildSwitch(null);
-            }
-          } catch (err) {
-            throw err;
-          } finally {
-            setChildAuthLoading(false);
-          }
-        }}
-        onClose={() => {
-          setShowChildAuthModal(false);
-          setPendingChildSwitch(null);
         }}
       />
 

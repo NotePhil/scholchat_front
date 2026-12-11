@@ -9,9 +9,11 @@ import { parseServerDate } from "../../../../../utils/dateUtils";
 import {
   faArrowDown,
   faArrowLeft,
+  faArrowsRotate,
   faArrowUp,
   faChevronLeft,
   faChevronRight,
+  faCircleCheck,
   faCircleExclamation,
   faPaperPlane,
   faSpinner,
@@ -110,9 +112,11 @@ const deadlineErrorMessage = (err) => {
 
 const StudentExerciseView = ({
   exerciseId,
-  // base exercise ID (used for /questions/exercise/{id})
+  // base/snapshot exercise ID (used for /questions/exercise/{id})
   exerciseProgrammerId,
   // programmer record ID (used for participations)
+  pendingExerciseId = null,
+  // newer snapshot published by professor after programming (student can accept & refresh)
   exerciseName,
   exerciseDescription,
   existingParticipation,
@@ -126,6 +130,12 @@ const StudentExerciseView = ({
   onComplete,
 }) => {
   const answeringUserId = learnerId || localStorage.getItem("userId");
+  const [activeExerciseId, setActiveExerciseId] = useState(
+    existingParticipation?.exerciseSnapshotId || exerciseId,
+  );
+  const [pendingUpdateId, setPendingUpdateId] = useState(pendingExerciseId);
+  const [acceptingUpdate, setAcceptingUpdate] = useState(false);
+  const [updateAcceptedNotice, setUpdateAcceptedNotice] = useState(false);
   const [questions, setQuestions] = useState([]);
   const [currentAnswers, setCurrentAnswers] = useState({});
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
@@ -137,16 +147,60 @@ const StudentExerciseView = ({
   // ASSOCIATION: { [questionId]: { lefts, rights (shuffled), picks: { index: right } } }
   const [associations, setAssociations] = useState({});
 
-  // Guard: load only once per exerciseId
+  // Check if a newer snapshot is available on the programmed exercise
+  useEffect(() => {
+    if (!exerciseProgrammerId) return;
+    api
+      .get(`/exercises-programmer/${exerciseProgrammerId}`)
+      .then((r) => {
+        if (r?.data?.pendingExerciseId) {
+          setPendingUpdateId(r.data.pendingExerciseId);
+        }
+      })
+      .catch(() => { });
+  }, [exerciseProgrammerId]);
+
+  const hasPendingUpdate =
+    !!pendingUpdateId &&
+    !!activeExerciseId &&
+    String(pendingUpdateId) !== String(activeExerciseId);
+
+  const handleAcceptUpdate = async () => {
+    if (!exerciseProgrammerId || !answeringUserId) return;
+    setAcceptingUpdate(true);
+    setError("");
+    try {
+      const query = `?utilisateurId=${encodeURIComponent(answeringUserId)}`;
+      const res = await api.post(
+        `/participations-exercises/${exerciseProgrammerId}/accepter-mise-a-jour${query}`,
+      );
+      const nextId = res?.data?.exerciseSnapshotId || pendingUpdateId;
+      if (nextId) {
+        loadedRef.current = null;
+        setCurrentQuestionIndex(0);
+        setActiveExerciseId(nextId);
+        setUpdateAcceptedNotice(true);
+      }
+    } catch (err) {
+      setError(
+        err?.response?.data?.message ||
+        "Impossible d'actualiser l'exercice. Veuillez réessayer.",
+      );
+    } finally {
+      setAcceptingUpdate(false);
+    }
+  };
+
+  // Guard: load whenever activeExerciseId changes
   const loadedRef = useRef(null);
   useEffect(() => {
-    if (!exerciseId || loadedRef.current === exerciseId) return;
-    loadedRef.current = exerciseId;
+    if (!activeExerciseId || loadedRef.current === activeExerciseId) return;
+    loadedRef.current = activeExerciseId;
     const load = async () => {
       setLoading(true);
       setError("");
       try {
-        const qs = (await fetchQuestions(exerciseId)) || [];
+        const qs = (await fetchQuestions(activeExerciseId)) || [];
         // Ordering questions: shuffled once, and that first order already is an answer.
         const initialOrders = {};
         const initialAssociations = {};
@@ -182,7 +236,7 @@ const StudentExerciseView = ({
       }
     };
     load();
-  }, [exerciseId]);
+  }, [activeExerciseId]);
 
   // Register or update participation when questions are loaded
   useEffect(() => {
@@ -302,7 +356,7 @@ const StudentExerciseView = ({
       console.error("[StudentExerciseView] submit error:", err);
       setError(
         deadlineErrorMessage(err) ||
-          "Erreur lors de la soumission. Veuillez réessayer.",
+        "Erreur lors de la soumission. Veuillez réessayer.",
       );
     } finally {
       setSubmitting(false);
@@ -413,6 +467,38 @@ const StudentExerciseView = ({
         <div className="mb-3 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">
           Vous répondez pour <strong>{learnerName}</strong> : la copie sera
           enregistrée à son nom et envoyée au professeur.
+        </div>
+      )}
+
+      {hasPendingUpdate && (
+        <div className="mb-3 px-3.5 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <span className="text-xs font-medium">
+            <strong>Mise à jour disponible :</strong> Le professeur a modifié
+            cet exercice. Cliquez sur « Accepter et actualiser » pour charger
+            les nouvelles questions.
+          </span>
+          <button
+            type="button"
+            disabled={acceptingUpdate}
+            onClick={handleAcceptUpdate}
+            className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors flex-shrink-0 disabled:opacity-60"
+          >
+            <FontAwesomeIcon
+              icon={faArrowsRotate}
+              spin={acceptingUpdate}
+            />
+            {acceptingUpdate ? "Actualisation…" : "Accepter et actualiser"}
+          </button>
+        </div>
+      )}
+
+      {updateAcceptedNotice && !hasPendingUpdate && (
+        <div className="mb-3 px-3.5 py-2 rounded-lg bg-green-50 border border-green-200 text-green-800 text-xs flex items-center gap-2">
+          <FontAwesomeIcon icon={faCircleCheck} />
+          <span>
+            L'exercice a été actualisé avec les dernières modifications du
+            professeur.
+          </span>
         </div>
       )}
 
@@ -544,24 +630,24 @@ const StudentExerciseView = ({
                 <div className="flex gap-2 ml-9">
                   {(question.choixReponses && question.choixReponses.length > 0
                     ? question.choixReponses
-                        .sort(
-                          (a, b) =>
-                            (a.ordreAffichage || 0) - (b.ordreAffichage || 0),
-                        )
-                        .map((c) => ({
-                          id: c.id,
-                          label: c.texte,
-                        }))
+                      .sort(
+                        (a, b) =>
+                          (a.ordreAffichage || 0) - (b.ordreAffichage || 0),
+                      )
+                      .map((c) => ({
+                        id: c.id,
+                        label: c.texte,
+                      }))
                     : [
-                        {
-                          id: "Vrai",
-                          label: "Vrai",
-                        },
-                        {
-                          id: "Faux",
-                          label: "Faux",
-                        },
-                      ]
+                      {
+                        id: "Vrai",
+                        label: "Vrai",
+                      },
+                      {
+                        id: "Faux",
+                        label: "Faux",
+                      },
+                    ]
                   ).map((option) => (
                     <label
                       key={option.id}
@@ -603,69 +689,69 @@ const StudentExerciseView = ({
               {/* ── REPONSE_LONGUE / DEVELOPPEMENT ── */}
               {(question.typeQuestion === "REPONSE_LONGUE" ||
                 question.typeQuestion === "DEVELOPPEMENT") && (
-                <div className="ml-9">
-                  <textarea
-                    value={currentAnswers[question.id] || ""}
-                    onChange={(e) =>
-                      handleAnswerChange(question.id, e.target.value)
-                    }
-                    placeholder="Rédigez votre réponse…"
-                    rows={4}
-                    className="w-full px-4 py-3 border border-gray-200 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-sm resize-none"
-                  />
-                </div>
-              )}
+                  <div className="ml-9">
+                    <textarea
+                      value={currentAnswers[question.id] || ""}
+                      onChange={(e) =>
+                        handleAnswerChange(question.id, e.target.value)
+                      }
+                      placeholder="Rédigez votre réponse…"
+                      rows={4}
+                      className="w-full px-4 py-3 border border-gray-200 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-sm resize-none"
+                    />
+                  </div>
+                )}
 
               {/* ── CLASSEMENT ── */}
               {question.typeQuestion === "CLASSEMENT" &&
                 orderings[question.id] && (
-                <div className="ml-9">
-                  <p className="text-xs text-gray-500 mb-2">
-                    Remettez les éléments dans le bon ordre à l'aide des
-                    flèches.
-                  </p>
-                  <ol className="space-y-1.5 list-none p-0 m-0">
-                    {(orderings[question.id] || []).map((item, pos, list) => (
-                      <li
-                        key={item.id ?? `${pos}-${item.texte}`}
-                        className="flex items-center gap-2 p-2 rounded-lg border border-gray-200 bg-white"
-                      >
-                        <span className="flex-shrink-0 w-6 h-6 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold flex items-center justify-center">
-                          {pos + 1}
-                        </span>
-                        <span className="flex-1 min-w-0 text-sm text-gray-700 break-words">
-                          {item.texte}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label="Monter"
-                          title="Monter"
-                          onClick={() =>
-                            moveOrderingItem(question.id, pos, -1)
-                          }
-                          disabled={pos === 0}
-                          className="flex-shrink-0 w-9 h-9 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 disabled:opacity-40 disabled:cursor-not-allowed"
+                  <div className="ml-9">
+                    <p className="text-xs text-gray-500 mb-2">
+                      Remettez les éléments dans le bon ordre à l'aide des
+                      flèches.
+                    </p>
+                    <ol className="space-y-1.5 list-none p-0 m-0">
+                      {(orderings[question.id] || []).map((item, pos, list) => (
+                        <li
+                          key={item.id ?? `${pos}-${item.texte}`}
+                          className="flex items-center gap-2 p-2 rounded-lg border border-gray-200 bg-white"
                         >
-                          <FontAwesomeIcon icon={faArrowUp} className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Descendre"
-                          title="Descendre"
-                          onClick={() => moveOrderingItem(question.id, pos, 1)}
-                          disabled={pos === list.length - 1}
-                          className="flex-shrink-0 w-9 h-9 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 disabled:opacity-40 disabled:cursor-not-allowed"
-                        >
-                          <FontAwesomeIcon
-                            icon={faArrowDown}
-                            className="w-4 h-4"
-                          />
-                        </button>
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-              )}
+                          <span className="flex-shrink-0 w-6 h-6 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold flex items-center justify-center">
+                            {pos + 1}
+                          </span>
+                          <span className="flex-1 min-w-0 text-sm text-gray-700 break-words">
+                            {item.texte}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label="Monter"
+                            title="Monter"
+                            onClick={() =>
+                              moveOrderingItem(question.id, pos, -1)
+                            }
+                            disabled={pos === 0}
+                            className="flex-shrink-0 w-9 h-9 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            <FontAwesomeIcon icon={faArrowUp} className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Descendre"
+                            title="Descendre"
+                            onClick={() => moveOrderingItem(question.id, pos, 1)}
+                            disabled={pos === list.length - 1}
+                            className="flex-shrink-0 w-9 h-9 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            <FontAwesomeIcon
+                              icon={faArrowDown}
+                              className="w-4 h-4"
+                            />
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
 
               {/* ── ASSOCIATION ── */}
               {/* (free text when the items cannot be laid out) */}

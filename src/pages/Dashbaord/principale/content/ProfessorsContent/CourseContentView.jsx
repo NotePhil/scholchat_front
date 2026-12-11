@@ -39,7 +39,7 @@ const sortChapters = (chapitres) =>
         a.index - b.index,
     )
     .map(({ chapter }) => chapter);
-const CourseContentView = ({ course, onBack }) => {
+const CourseContentView = ({ course, onBack, onSchedule }) => {
   const navigate = useNavigate();
   const tabsRef = useRef(null);
   const [processedChapters, setProcessedChapters] = useState([]);
@@ -400,7 +400,11 @@ const CourseContentView = ({ course, onBack }) => {
                 Retour
               </button>
               <button
-                onClick={() =>
+                onClick={() => {
+                  if (onSchedule) {
+                    onSchedule(course);
+                    return;
+                  }
                   navigate(
                     "/schoolchat/Principal/ProfessorDashboard/schedule-course",
                     {
@@ -408,8 +412,8 @@ const CourseContentView = ({ course, onBack }) => {
                         course,
                       },
                     },
-                  )
-                }
+                  );
+                }}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold text-white transition-all hover:opacity-90"
                 style={{
                   background: "linear-gradient(135deg, #4f46e5, #7c3aed)",

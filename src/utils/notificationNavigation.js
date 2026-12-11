@@ -187,6 +187,7 @@ export const getNotificationTarget = (notification, role) => {
 
     case "ASSIGNMENT_GIVEN":
     case "EXERCISE_ASSIGNED":
+    case "EXERCISE_UPDATED":
     case "NOUVEL_EXERCICE":
     case "DEVOIR_ASSIGNED":
     case "NOUVEAU_DEVOIR":

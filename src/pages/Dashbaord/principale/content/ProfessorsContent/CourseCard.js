@@ -15,9 +15,13 @@ import {
   faTrashCan,
   faUsers,
 } from "@fortawesome/free-solid-svg-icons";
-const CourseCard = ({ course, onView, onEdit, getInitials }) => {
+const CourseCard = ({ course, onView, onEdit, onSchedule, getInitials }) => {
   const navigate = useNavigate();
   const handleSchedule = () => {
+    if (onSchedule) {
+      onSchedule(course);
+      return;
+    }
     navigate("/schoolchat/Principal/ProfessorDashboard/schedule-course", {
       state: {
         course,

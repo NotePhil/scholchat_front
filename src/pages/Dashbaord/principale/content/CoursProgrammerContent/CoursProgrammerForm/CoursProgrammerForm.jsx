@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 import * as yup from "yup";
@@ -6,6 +6,7 @@ import MultiSelectDropdown from "./MultiSelectDropdown";
 import AccederService from "../../../../../../services/accederService";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
+  faArrowLeft,
   faBookOpen,
   faCalendarDays,
   faCircleExclamation,
@@ -89,6 +90,7 @@ const schedulingSchema = yup.object().shape({
 });
 const CoursProgrammerForm = ({
   isOpen,
+  inline = false,
   onClose,
   onSubmit,
   modalMode = "create",
@@ -102,6 +104,7 @@ const CoursProgrammerForm = ({
   const [classParticipants, setClassParticipants] = useState([]);
   const [loadingParticipants, setLoadingParticipants] = useState(false);
   const [submitError, setSubmitError] = useState("");
+  const keepParticipantsRef = useRef(false);
   const {
     register,
     handleSubmit,
@@ -190,9 +193,13 @@ const CoursProgrammerForm = ({
         console.log("Processed participants:", approvedUsers);
         setClassParticipants(approvedUsers);
 
-        // Clear previous selections when class changes
-        setSelectedParticipants([]);
-        setValue("participantsIds", []);
+        // Preserve saved participants on initial edit load; clear when user switches class.
+        if (keepParticipantsRef.current) {
+          keepParticipantsRef.current = false;
+        } else {
+          setSelectedParticipants([]);
+          setValue("participantsIds", []);
+        }
       } catch (error) {
         console.error("Error fetching class participants:", error);
         setClassParticipants([]);
@@ -218,6 +225,10 @@ const CoursProgrammerForm = ({
       setSubmitError("");
       if (selectedScheduledCourse) {
         const formatDateForInput = toLocalInputValue;
+        const savedParticipants = isReprogramme
+          ? []
+          : selectedScheduledCourse.participantsIds || [];
+        keepParticipantsRef.current = savedParticipants.length > 0;
         const initialValues = {
           coursId:
             selectedScheduledCourse.coursId ||
@@ -245,7 +256,7 @@ const CoursProgrammerForm = ({
               : selectedScheduledCourse.description || ""
             : selectedScheduledCourse.description || "",
           capaciteMax: selectedScheduledCourse.capaciteMax?.toString() || "",
-          participantsIds: selectedScheduledCourse.participantsIds || [],
+          participantsIds: savedParticipants,
           etatCoursProgramme: isReprogramme
             ? "PLANIFIE"
             : selectedScheduledCourse.etatCoursProgramme || "PLANIFIE",
@@ -411,48 +422,111 @@ const CoursProgrammerForm = ({
     return statusMap[status] || statusMap.PLANIFIE;
   };
   if (!isOpen) return null;
+  const formTitle = isReprogramme
+    ? "Reprogrammer le Cours"
+    : modalMode === "create"
+      ? "Programmer un Cours"
+      : "Modifier la Programmation";
+  const formTitleShort = isReprogramme
+    ? "Reprogrammer"
+    : modalMode === "create"
+      ? "Programmer"
+      : "Modifier";
+
+  const wrapperClass = inline
+    ? "w-full px-2 sm:px-4 py-3"
+    : "fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-[9999] p-3 sm:p-4";
+  const cardClass = inline
+    ? "bg-white rounded-xl shadow border border-slate-100 w-full max-w-3xl mx-auto flex flex-col overflow-hidden"
+    : "bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col relative";
+
   return (
-    // FIXED: Added higher z-index and proper positioning to avoid header conflicts
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-[9999] p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col relative">
-        {/* FIXED: Header with better spacing and positioning */}
-        <div className="p-4 sm:p-6 border-b border-slate-200 flex-shrink-0 sticky top-0 bg-white rounded-t-2xl z-10">
+    <div className={wrapperClass}>
+      {inline && (
+        <div className="bg-white rounded-xl shadow overflow-hidden mb-4 max-w-3xl mx-auto">
+          <div className="relative bg-gradient-to-r from-indigo-600 to-purple-600 px-4 py-3 flex items-center gap-3">
+            <div
+              className="absolute inset-0 opacity-10 pointer-events-none"
+              style={{
+                backgroundImage:
+                  "radial-gradient(circle at 20% 50%, white 1px, transparent 1px)",
+                backgroundSize: "30px 30px",
+              }}
+            />
+            <button
+              type="button"
+              onClick={handleClose}
+              className="relative flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white text-sm font-medium transition-colors flex-shrink-0"
+            >
+              <FontAwesomeIcon icon={faArrowLeft} style={{ fontSize: 14 }} />
+              Retour
+            </button>
+            <div className="relative flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 bg-white/20 rounded-lg flex items-center justify-center flex-shrink-0">
+                <FontAwesomeIcon
+                  icon={faCalendarDays}
+                  className="text-white"
+                  style={{ fontSize: 17 }}
+                />
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-base font-bold text-white leading-tight truncate">
+                  {formTitle}
+                </h1>
+                <p className="text-indigo-100 text-xs truncate">
+                  Planifiez une session de cours pour votre classe
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      <div className={cardClass}>
+        {/* Header */}
+        <div
+          className={
+            inline
+              ? "px-4 sm:px-6 py-3.5 border-b border-slate-100 flex-shrink-0 bg-white"
+              : "p-4 sm:p-6 border-b border-slate-200 flex-shrink-0 sticky top-0 bg-white rounded-t-2xl z-10"
+          }
+        >
           <div className="flex items-center justify-between">
-            <h2 className="text-xl sm:text-2xl font-bold text-slate-900 flex items-center">
+            <h2
+              className={
+                inline
+                  ? "text-sm sm:text-base font-semibold text-slate-800 flex items-center"
+                  : "text-xl sm:text-2xl font-bold text-slate-900 flex items-center"
+              }
+            >
               <FontAwesomeIcon
                 icon={faCalendarDays}
                 className="mr-2 sm:mr-3 text-indigo-600"
                 style={{
-                  fontSize: 24,
+                  fontSize: inline ? 16 : 24,
                 }}
               />
               <span className="hidden sm:inline">
-                {isReprogramme
-                  ? "Reprogrammer le Cours"
-                  : modalMode === "create"
-                    ? "Programmer un Cours"
-                    : "Modifier la Programmation"}
+                {inline ? "Détails de la programmation" : formTitle}
               </span>
               <span className="sm:hidden">
-                {isReprogramme
-                  ? "Reprogrammer"
-                  : modalMode === "create"
-                    ? "Programmer"
-                    : "Modifier"}
+                {inline ? "Détails" : formTitleShort}
               </span>
             </h2>
-            <button
-              aria-label="Fermer"
-              onClick={handleClose}
-              className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
-            >
-              <FontAwesomeIcon
-                icon={faXmark}
-                style={{
-                  fontSize: 20,
-                }}
-              />
-            </button>
+            {!inline && (
+              <button
+                type="button"
+                aria-label="Fermer"
+                onClick={handleClose}
+                className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
+              >
+                <FontAwesomeIcon
+                  icon={faXmark}
+                  style={{
+                    fontSize: 20,
+                  }}
+                />
+              </button>
+            )}
           </div>
 
           {submitError && (

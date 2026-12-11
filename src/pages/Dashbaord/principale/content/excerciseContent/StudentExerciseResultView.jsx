@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from "react";
 import axios from "axios";
 import { applyAuthInterceptors } from "../../../../../utils/axiosConfig";
-import { answerDisplayText } from "../../../../../utils/answerDisplay";
+import {
+  answerDisplayText,
+  expectedAnswerText,
+} from "../../../../../utils/answerDisplay";
+import { parseServerDate } from "../../../../../utils/dateUtils";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faArrowLeft,
@@ -9,6 +13,7 @@ import {
   faCircleExclamation,
   faCircleXmark,
   faClock,
+  faGraduationCap,
   faSpinner,
   faTrophy,
 } from "@fortawesome/free-solid-svg-icons";
@@ -60,10 +65,10 @@ export const questionEarned = (question, answer) => {
 const fmtDate = (d) =>
   d
     ? new Date(d).toLocaleDateString("fr-FR", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-      })
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    })
     : null;
 
 const StudentExerciseResultView = ({
@@ -72,6 +77,7 @@ const StudentExerciseResultView = ({
   learnerId,
   learnerName,
   participation,
+  deadline,
   onBack,
 }) => {
   const [questions, setQuestions] = useState([]);
@@ -115,6 +121,10 @@ const StudentExerciseResultView = ({
 
   const etat = participation?.etatSoumission;
   const graded = etat === "CORRIGE" || etat === "VALIDE";
+  const deadlineDate = parseServerDate(deadline);
+  const deadlinePassed = !!deadlineDate && deadlineDate.getTime() < Date.now();
+  // Show the professor's expected answer once graded OR once the exercise deadline has passed.
+  const canShowExpected = graded || deadlinePassed;
   const maxPoints = questions.reduce((s, q) => s + (q.points || 1), 0);
   const earnedList = questions.map((q) => questionEarned(q, answers[q.id]));
   const hasScores = graded && earnedList.some((e) => e !== null);
@@ -224,6 +234,20 @@ const StudentExerciseResultView = ({
                 </p>
               )}
             </div>
+          ) : deadlinePassed && !etat ? (
+            <div
+              className="mb-4 px-3 py-2.5 rounded-lg flex items-center gap-2"
+              style={{ background: "#f0fdf4", border: "1px solid #bbf7d0" }}
+            >
+              <FontAwesomeIcon
+                icon={faGraduationCap}
+                style={{ color: "#15803d" }}
+              />
+              <span className="text-xs text-green-800">
+                Date limite écoulée — Le corrigé et les bonnes réponses du
+                professeur sont disponibles ci-dessous.
+              </span>
+            </div>
           ) : (
             <div
               className="mb-4 px-3 py-2 rounded-lg flex items-center gap-2"
@@ -231,7 +255,9 @@ const StudentExerciseResultView = ({
             >
               <FontAwesomeIcon icon={faClock} style={{ color: "#c2410c" }} />
               <span className="text-xs text-orange-700">
-                En attente de correction du professeur
+                {deadlinePassed
+                  ? "En attente de correction du professeur · Date limite écoulée : les bonnes réponses sont déjà consultables ci-dessous."
+                  : "En attente de correction du professeur. Les bonnes réponses seront visibles une fois la copie corrigée ou la date limite écoulée."}
               </span>
             </div>
           )}
@@ -252,9 +278,9 @@ const StudentExerciseResultView = ({
               const earned = earnedList[i];
               const verdict =
                 graded &&
-                r &&
-                r.estCorrecte !== null &&
-                r.estCorrecte !== undefined
+                  r &&
+                  r.estCorrecte !== null &&
+                  r.estCorrecte !== undefined
                   ? r.estCorrecte
                   : null;
               const border =
@@ -293,7 +319,7 @@ const StudentExerciseResultView = ({
                   </div>
 
                   <p className="text-xs font-semibold text-gray-500 mb-1">
-                    Réponse
+                    {learnerName ? `Réponse de ${learnerName}` : "Votre réponse"}
                   </p>
                   <div className="px-3 py-2 rounded-lg bg-gray-50 text-sm text-gray-800 whitespace-pre-wrap">
                     {text || (
@@ -302,6 +328,31 @@ const StudentExerciseResultView = ({
                       </span>
                     )}
                   </div>
+
+                  {canShowExpected && (() => {
+                    const expected = expectedAnswerText(q);
+                    if (!expected) return null;
+                    return (
+                      <div
+                        className="mt-2.5 px-3 py-2 rounded-lg border"
+                        style={{
+                          background: "#f0fdf4",
+                          borderColor: "#bbf7d0",
+                        }}
+                      >
+                        <p className="text-xs font-semibold text-green-800 flex items-center gap-1.5 mb-1">
+                          <FontAwesomeIcon
+                            icon={faGraduationCap}
+                            style={{ fontSize: 12 }}
+                          />
+                          Bonne réponse attendue (Professeur)
+                        </p>
+                        <p className="text-sm text-green-900 whitespace-pre-wrap m-0">
+                          {expected}
+                        </p>
+                      </div>
+                    );
+                  })()}
 
                   {graded ? (
                     <div className="mt-2 space-y-1">
@@ -321,11 +372,11 @@ const StudentExerciseResultView = ({
                         </p>
                       )}
                     </div>
-                  ) : (
+                  ) : !deadlinePassed ? (
                     <p className="mt-2 text-xs text-orange-600">
                       En attente de correction
                     </p>
-                  )}
+                  ) : null}
                 </div>
               );
             })}

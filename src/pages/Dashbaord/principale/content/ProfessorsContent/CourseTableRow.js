@@ -13,9 +13,13 @@ import {
   faShareNodes,
   faTrashCan,
 } from "@fortawesome/free-solid-svg-icons";
-const CourseTableRow = ({ course, onView, onEdit, getInitials }) => {
+const CourseTableRow = ({ course, onView, onEdit, onSchedule, getInitials }) => {
   const navigate = useNavigate();
   const handleSchedule = () => {
+    if (onSchedule) {
+      onSchedule(course);
+      return;
+    }
     navigate("/schoolchat/Principal/ProfessorDashboard/schedule-course", {
       state: {
         course,

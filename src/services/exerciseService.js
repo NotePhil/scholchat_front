@@ -192,6 +192,29 @@ class ExerciseService {
     }
   }
 
+  async updateExerciseComplet(exerciseId, payload) {
+    try {
+      if (!exerciseId) throw new Error("L'ID de l'exercice est requis");
+      const formattedData = {
+        nom: payload.nom,
+        description: payload.description,
+        niveau: payload.niveau ? mapNiveauToEnum(payload.niveau) : undefined,
+        restriction: payload.restriction,
+        etat: payload.etat,
+        matiereIds: payload.matiereIds,
+        questions: payload.questions,
+        notifierEleves: Boolean(payload.notifierEleves),
+      };
+      const response = await this.api.put(
+        `/exercises/${exerciseId}/complet`,
+        formattedData
+      );
+      return response.data;
+    } catch (error) {
+      handleError(error, "updateExerciseComplet");
+    }
+  }
+
   async deleteExercise(exerciseId) {
     try {
       if (!exerciseId) throw new Error("L'ID de l'exercice est requis");
@@ -841,6 +864,23 @@ class ParticipationExerciseService {
       );
     } catch (error) {
       handleError(error, "deleteParticipation");
+    }
+  }
+
+  async accepterMiseAJour(exerciseProgrammerId, utilisateurId) {
+    try {
+      if (!exerciseProgrammerId) {
+        throw new Error("L'ID de l'exercice programmé est requis");
+      }
+      const query = utilisateurId
+        ? `?utilisateurId=${encodeURIComponent(utilisateurId)}`
+        : "";
+      const response = await this.api.post(
+        `/participations-exercises/${exerciseProgrammerId}/accepter-mise-a-jour${query}`
+      );
+      return response.data;
+    } catch (error) {
+      handleError(error, "accepterMiseAJour");
     }
   }
 }

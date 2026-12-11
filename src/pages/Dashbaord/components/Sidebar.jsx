@@ -212,11 +212,11 @@ const Sidebar = ({
           dropdown: "courses",
           items: [
             {
-              name: t("sidebar.courses"),
+              name: t("sidebar.myCourses", "Mes cours"),
               tab: "courses",
             },
             {
-              name: t("sidebar.scheduleCourse"),
+              name: t("sidebar.scheduleCourse", "Cours programmés"),
               tab: "schedule-course",
             },
           ],

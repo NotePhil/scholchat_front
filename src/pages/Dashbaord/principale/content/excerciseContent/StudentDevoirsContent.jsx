@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import { Empty, Tag, Spin } from "antd";
+import { Empty, Tag, Spin, message } from "antd";
 import StudentExerciseView from "./StudentExerciseView";
 import StudentExerciseResultView from "./StudentExerciseResultView";
 import {
@@ -7,6 +7,7 @@ import {
   hasNoOnlineQuestions,
 } from "./paperEvaluation";
 import { exerciseProgrammerService } from "../../../../../services/exerciseProgrammerService";
+import { participationExerciseService } from "../../../../../services/exerciseService";
 import {
   openingDone,
   openingFailed,
@@ -330,12 +331,15 @@ const StudentDevoirsContent = ({ tabData = null }) => {
         ) || null;
       const etat = myParticipation?.etatSoumission || null;
       const submitted = !!etat && etat !== "EN_COURS";
+      const effectiveExerciseId =
+        myParticipation?.exerciseSnapshotId || prog.exerciseId;
       if (submitted) {
         openingDone();
         setSelectedDevoir(null);
         setResultDevoir({
-          exerciseId: prog.exerciseId,
+          exerciseId: effectiveExerciseId,
           nom: prog.nom,
+          dateFinExoEffectif: prog.dateFinExoEffectif,
           myParticipation,
         });
         return;
@@ -351,17 +355,20 @@ const StudentDevoirsContent = ({ tabData = null }) => {
         setResultDevoir(null);
         return;
       }
+      if (isOverdue(prog.dateFinExoEffectif)) {
+        openingDone();
+        setSelectedDevoir(null);
+        setResultDevoir({
+          exerciseId: effectiveExerciseId,
+          nom: prog.nom,
+          dateFinExoEffectif: prog.dateFinExoEffectif,
+          myParticipation,
+        });
+        return;
+      }
       if (!currentViewer.canAnswer) {
         openingInfo(
           `Ce devoir est à rendre par ${currentViewer.childName || "l'élève"} depuis son compte.`,
-        );
-        setSelectedDevoir(null);
-        setResultDevoir(null);
-        return;
-      }
-      if (isOverdue(prog.dateFinExoEffectif)) {
-        openingInfo(
-          "La date limite de ce devoir est dépassée : il ne peut plus être rendu.",
         );
         setSelectedDevoir(null);
         setResultDevoir(null);
@@ -374,8 +381,9 @@ const StudentDevoirsContent = ({ tabData = null }) => {
       }
       setResultDevoir(null);
       setSelectedDevoir({
-        exerciseId: prog.exerciseId,
+        exerciseId: effectiveExerciseId,
         exerciseProgrammerId: prog.id,
+        pendingExerciseId: prog.pendingExerciseId || null,
         nom: prog.nom,
         description: prog.description,
         dateFinExoEffectif: prog.dateFinExoEffectif,
@@ -383,6 +391,26 @@ const StudentDevoirsContent = ({ tabData = null }) => {
       });
     })();
   }, [tabData]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const [acceptingUpdateId, setAcceptingUpdateId] = useState(null);
+  const handleAcceptUpdate = async (ep) => {
+    const uid = getUserId();
+    if (!ep?.id || !uid) return;
+    setAcceptingUpdateId(ep.id);
+    try {
+      await participationExerciseService.accepterMiseAJour(ep.id, uid);
+      message.success(
+        "Exercice actualisé avec les dernières modifications du professeur.",
+      );
+      await load();
+    } catch (err) {
+      message.error(
+        err.message || "Impossible d'actualiser cet exercice pour le moment.",
+      );
+    } finally {
+      setAcceptingUpdateId(null);
+    }
+  };
 
   // ── open devoir for submission ─────────────────────────────────────────────
 
@@ -394,6 +422,7 @@ const StudentDevoirsContent = ({ tabData = null }) => {
         learnerId={getUserId()}
         learnerName={viewer.isParentView ? viewer.childName : ""}
         participation={resultDevoir.myParticipation}
+        deadline={resultDevoir.dateFinExoEffectif}
         onBack={() => setResultDevoir(null)}
       />
     );
@@ -406,6 +435,7 @@ const StudentDevoirsContent = ({ tabData = null }) => {
         learnerName={viewer.isParentView ? viewer.childName : ""}
         exerciseId={selectedDevoir.exerciseId}
         exerciseProgrammerId={selectedDevoir.exerciseProgrammerId}
+        pendingExerciseId={selectedDevoir.pendingExerciseId || null}
         exerciseName={selectedDevoir.nom}
         exerciseDescription={selectedDevoir.description}
         existingParticipation={selectedDevoir.myParticipation}
@@ -489,6 +519,14 @@ const StudentDevoirsContent = ({ tabData = null }) => {
   // ── one devoir card ──
   const renderCard = ({ ep, etat, isSubmitted, isGraded, isPending, overdue, paper }) => {
               const questionCount = (ep.questions || []).length;
+              const effectiveExerciseId =
+                ep.myParticipation?.exerciseSnapshotId || ep.exerciseId;
+              const hasUpdate =
+                !paper &&
+                !isSubmitted &&
+                !overdue &&
+                !!ep.pendingExerciseId &&
+                String(effectiveExerciseId) !== String(ep.pendingExerciseId);
               return (
                 <div
                   key={ep.id}
@@ -651,8 +689,39 @@ const StudentDevoirsContent = ({ tabData = null }) => {
                       </div>
                     )}
 
+                    {/* Professor updated this exercise: unsubmitted student can accept & refresh */}
+                    {hasUpdate && (
+                      <div
+                        className="mb-3 px-3 py-2.5 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                        style={{
+                          background: "#eff6ff",
+                          border: "1px solid #bfdbfe",
+                        }}
+                      >
+                        <span className="text-xs font-medium text-blue-800">
+                          Le professeur a modifié cet exercice. Cliquez sur « Accepter et actualiser » pour afficher les modifications.
+                        </span>
+                        {viewer.canAnswer && (
+                          <button
+                            type="button"
+                            disabled={acceptingUpdateId === ep.id}
+                            onClick={() => handleAcceptUpdate(ep)}
+                            className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors flex-shrink-0 disabled:opacity-60"
+                          >
+                            <FontAwesomeIcon
+                              icon={faArrowsRotate}
+                              spin={acceptingUpdateId === ep.id}
+                            />
+                            {acceptingUpdateId === ep.id
+                              ? "Actualisation…"
+                              : "Accepter et actualiser"}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
                     {/* Footer: question count + action */}
-                    <div className="flex items-center justify-between pt-2 border-t border-gray-50">
+                    <div className="flex items-center justify-between pt-2 border-t border-gray-50 gap-2 flex-wrap">
                       <span className="text-xs text-gray-400">
                         {questionCount > 0
                           ? `${questionCount} question${questionCount > 1 ? "s" : ""}`
@@ -668,13 +737,14 @@ const StudentDevoirsContent = ({ tabData = null }) => {
                         </span>
                       )}
 
-                      {/* Submitted: open the copy (per-question marks once corrected) */}
+                      {/* Submitted: open the copy (per-question marks + expected answers once corrected/expired) */}
                       {!paper && isSubmitted && (
                         <button
                           onClick={() =>
                             setResultDevoir({
-                              exerciseId: ep.exerciseId,
+                              exerciseId: effectiveExerciseId,
                               nom: ep.nom,
+                              dateFinExoEffectif: ep.dateFinExoEffectif,
                               myParticipation: ep.myParticipation,
                             })
                           }
@@ -689,17 +759,28 @@ const StudentDevoirsContent = ({ tabData = null }) => {
                         </button>
                       )}
 
-                      {/* Adult child: answers from their own account */}
-                      {!paper && !isSubmitted && !viewer.canAnswer && (
-                        <span className="text-xs text-gray-500 italic">
-                          À rendre par {viewer.childName || "l'élève"}
-                        </span>
+                      {/* Deadline passed without submission: show expected answers for student AND parent */}
+                      {!paper && !isSubmitted && overdue && (
+                        <button
+                          onClick={() =>
+                            setResultDevoir({
+                              exerciseId: effectiveExerciseId,
+                              nom: ep.nom,
+                              dateFinExoEffectif: ep.dateFinExoEffectif,
+                              myParticipation: ep.myParticipation,
+                            })
+                          }
+                          className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-sm font-medium transition-colors border border-green-200 text-green-700 bg-green-50 hover:bg-green-100"
+                        >
+                          <FontAwesomeIcon icon={faEye} />
+                          Voir le corrigé
+                        </button>
                       )}
 
-                      {/* Deadline passed: it can no longer be started or handed in */}
-                      {!paper && !isSubmitted && viewer.canAnswer && overdue && (
+                      {/* Adult child (still open): answers from their own account */}
+                      {!paper && !isSubmitted && !overdue && !viewer.canAnswer && (
                         <span className="text-xs text-gray-500 italic">
-                          Date limite dépassée
+                          À rendre par {viewer.childName || "l'élève"}
                         </span>
                       )}
 
@@ -708,8 +789,9 @@ const StudentDevoirsContent = ({ tabData = null }) => {
                         <button
                           onClick={() =>
                             setSelectedDevoir({
-                              exerciseId: ep.exerciseId,
+                              exerciseId: effectiveExerciseId,
                               exerciseProgrammerId: ep.id,
+                              pendingExerciseId: ep.pendingExerciseId || null,
                               nom: ep.nom,
                               description: ep.description,
                               dateFinExoEffectif: ep.dateFinExoEffectif,
